@@ -297,58 +297,43 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         triage_status: str | None = None,
         record_id: str | None = None,
     ) -> list[model.TableRecord]:
-        where_parts: list[str] = []
+        record_filters: list[str] = []
         params: list[Any] = []
 
-        if table_name is not None:
-            where_parts.append("t.table_name = %s")
-            params.append(table_name)
         if has_pgc is True:
-            where_parts.append("o.pgc IS NOT NULL")
+            record_filters.append("o.pgc IS NOT NULL")
         elif has_pgc is False:
-            where_parts.append("o.pgc IS NULL")
+            record_filters.append("o.pgc IS NULL")
         if pgc_value is not None:
-            where_parts.append("o.pgc = %s")
+            record_filters.append("o.pgc = %s")
             params.append(pgc_value)
         if record_id is not None:
-            where_parts.append("o.id = %s")
+            record_filters.append("o.id = %s")
             params.append(record_id)
 
         direction = sql.SQL(order_direction if order_direction in ("asc", "desc") else "asc")
 
-        if triage_status == "unprocessed":
-            where_parts.append("NOT EXISTS (SELECT 1 FROM layer0.crossmatch c WHERE c.record_id = o.id)")
-            select_sql = (
-                "SELECT o.id, o.pgc, t.table_name FROM layer0.records AS o JOIN layer0.tables AS t ON o.table_id = t.id"
-            )
-        elif triage_status in ("pending", "resolved"):
-            where_parts.append("c.triage_status = %s")
-            params.append(triage_status)
-            select_sql = (
-                "SELECT o.id, o.pgc, t.table_name, c.triage_status, c.metadata AS crossmatch_metadata "
-                "FROM layer0.records AS o "
-                "JOIN layer0.tables AS t ON o.table_id = t.id "
-                "JOIN layer0.crossmatch AS c ON o.id = c.record_id"
+        if table_name is not None:
+            query, params = self._fetch_records_by_table_query(
+                table_name=table_name,
+                record_filters=record_filters,
+                params=params,
+                triage_status=triage_status,
+                direction=direction,
+                limit=limit,
+                row_offset=row_offset,
             )
         else:
-            select_sql = (
-                "SELECT o.id, o.pgc, t.table_name, c.triage_status, c.metadata AS crossmatch_metadata "
-                "FROM layer0.records AS o "
-                "JOIN layer0.tables AS t ON o.table_id = t.id "
-                "LEFT JOIN layer0.crossmatch AS c ON o.id = c.record_id"
+            query, params = self._fetch_records_all_query(
+                record_filters=record_filters,
+                params=params,
+                triage_status=triage_status,
+                direction=direction,
+                limit=limit,
+                row_offset=row_offset,
             )
 
-        parts: list[sql.Composable] = [sql.SQL(select_sql)]
-        if where_parts:
-            parts.append(sql.SQL(" WHERE "))
-            parts.append(sql.SQL(" AND ").join(sql.SQL(part) for part in where_parts))
-        parts.append(sql.SQL(" ORDER BY o.id "))
-        parts.append(direction)
-        parts.append(sql.SQL(" LIMIT %s OFFSET %s"))
-        params.append(limit)
-        params.append(row_offset)
-
-        rows = self._storage.query(sql.Composed(parts), params=params)
+        rows = self._storage.query(query, params=params)
         original_by_id = self._fetch_original_data(rows)
         result: list[model.TableRecord] = []
         for row in rows:
@@ -370,6 +355,108 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                 )
             )
         return result
+
+    @staticmethod
+    def _fetch_records_by_table_query(
+        table_name: str,
+        record_filters: list[str],
+        params: list[Any],
+        triage_status: str | None,
+        direction: sql.Composable,
+        limit: int,
+        row_offset: int,
+    ) -> tuple[sql.Composed, list[Any]]:
+        lateral_filters = ["o.table_id = t.id", *record_filters]
+        lateral_params = list(params)
+
+        if triage_status == "unprocessed":
+            lateral_filters.append("NOT EXISTS (SELECT 1 FROM layer0.crossmatch c WHERE c.record_id = o.id)")
+            lateral_select = "SELECT o.id, o.pgc FROM layer0.records AS o"
+            outer_select = "SELECT o.id, o.pgc, t.table_name FROM layer0.tables AS t"
+            crossmatch_join = sql.SQL("")
+        elif triage_status in ("pending", "resolved"):
+            lateral_filters.append("c.triage_status = %s")
+            lateral_params.append(triage_status)
+            lateral_select = (
+                "SELECT o.id, o.pgc, c.triage_status, c.metadata AS crossmatch_metadata "
+                "FROM layer0.records AS o "
+                "JOIN layer0.crossmatch AS c ON o.id = c.record_id"
+            )
+            outer_select = (
+                "SELECT o.id, o.pgc, t.table_name, o.triage_status, o.crossmatch_metadata FROM layer0.tables AS t"
+            )
+            crossmatch_join = sql.SQL("")
+        else:
+            lateral_select = "SELECT o.id, o.pgc FROM layer0.records AS o"
+            outer_select = (
+                "SELECT o.id, o.pgc, t.table_name, c.triage_status, c.metadata AS crossmatch_metadata "
+                "FROM layer0.tables AS t"
+            )
+            crossmatch_join = sql.SQL(" LEFT JOIN layer0.crossmatch AS c ON o.id = c.record_id")
+
+        lateral_where = sql.SQL(" AND ").join(sql.SQL(part) for part in lateral_filters)
+        query = sql.Composed(
+            [
+                sql.SQL(outer_select),
+                sql.SQL(" CROSS JOIN LATERAL ("),
+                sql.SQL(lateral_select),
+                sql.SQL(" WHERE "),
+                lateral_where,
+                sql.SQL(" ORDER BY o.id "),
+                direction,
+                sql.SQL(" LIMIT %s OFFSET %s"),
+                sql.SQL(") AS o"),
+                crossmatch_join,
+                sql.SQL(" WHERE t.table_name = %s ORDER BY o.id "),
+                direction,
+            ]
+        )
+        lateral_params.extend([limit, row_offset, table_name])
+        return query, lateral_params
+
+    @staticmethod
+    def _fetch_records_all_query(
+        record_filters: list[str],
+        params: list[Any],
+        triage_status: str | None,
+        direction: sql.Composable,
+        limit: int,
+        row_offset: int,
+    ) -> tuple[sql.Composed, list[Any]]:
+        where_parts = list(record_filters)
+        query_params = list(params)
+
+        if triage_status == "unprocessed":
+            where_parts.append("NOT EXISTS (SELECT 1 FROM layer0.crossmatch c WHERE c.record_id = o.id)")
+            select_sql = (
+                "SELECT o.id, o.pgc, t.table_name FROM layer0.records AS o JOIN layer0.tables AS t ON o.table_id = t.id"
+            )
+        elif triage_status in ("pending", "resolved"):
+            where_parts.append("c.triage_status = %s")
+            query_params.append(triage_status)
+            select_sql = (
+                "SELECT o.id, o.pgc, t.table_name, c.triage_status, c.metadata AS crossmatch_metadata "
+                "FROM layer0.records AS o "
+                "JOIN layer0.tables AS t ON o.table_id = t.id "
+                "JOIN layer0.crossmatch AS c ON o.id = c.record_id"
+            )
+        else:
+            select_sql = (
+                "SELECT o.id, o.pgc, t.table_name, c.triage_status, c.metadata AS crossmatch_metadata "
+                "FROM layer0.records AS o "
+                "JOIN layer0.tables AS t ON o.table_id = t.id "
+                "LEFT JOIN layer0.crossmatch AS c ON o.id = c.record_id"
+            )
+
+        parts: list[sql.Composable] = [sql.SQL(select_sql)]
+        if where_parts:
+            parts.append(sql.SQL(" WHERE "))
+            parts.append(sql.SQL(" AND ").join(sql.SQL(part) for part in where_parts))
+        parts.append(sql.SQL(" ORDER BY o.id "))
+        parts.append(direction)
+        parts.append(sql.SQL(" LIMIT %s OFFSET %s"))
+        query_params.extend([limit, row_offset])
+        return sql.Composed(parts), query_params
 
     def _fetch_original_data(self, rows: Sequence[Any]) -> dict[str, dict[str, Any]]:
         ids_by_table: dict[str, list[str]] = {}
