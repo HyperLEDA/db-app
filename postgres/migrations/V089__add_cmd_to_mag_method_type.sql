@@ -12,7 +12,7 @@ COMMENT ON TYPE photometry.mag_method_type IS '{
   "model" : "Best-fit model of the light distribution",
   "petrosian" : "Petrosian adaptively scaled aperture",
   "kron" : "Kron adaptively scaled aperture",
-  "cmd": "Total magnitude estimated from the colour–magnitude diagram (CMD) and the luminosity function of the resolved stellar population"
+  "cmd": "Total magnitude estimated from the colour-magnitude diagram (CMD) and the luminosity function of the resolved stellar population"
 }' ;
 
 COMMIT;
