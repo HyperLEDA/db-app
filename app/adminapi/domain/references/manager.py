@@ -2,6 +2,8 @@ import datetime
 import json
 from typing import Any, final
 
+from psycopg.types.json import Json
+
 from app.adminapi import repository
 from app.adminapi.domain.references import registry
 from app.adminapi.repository import references
@@ -101,12 +103,12 @@ def _db_value_to_json(value: Any, data_type: spec.DatatypeEnum) -> spec.Referenc
     return str(value)
 
 
-def _parse_json_value(value: spec.ReferenceValue, field_name: str) -> Any:
+def _parse_json_value(value: spec.ReferenceValue, field_name: str) -> Json:
     if isinstance(value, (dict, list)):
-        return value
+        return Json(value)
     if isinstance(value, str):
         try:
-            return json.loads(value)
+            return Json(json.loads(value))
         except json.JSONDecodeError as exc:
             raise RuleValidationError(f"Field '{field_name}' must contain valid JSON") from exc
     raise RuleValidationError(f"Field '{field_name}' must contain valid JSON")

@@ -112,6 +112,47 @@ def test_patch_distance_method(manager: domain.ReferencesManager) -> None:
     assert rows.items[0].row["title"] == "New title"
 
 
+def test_patch_calibration_json_description(manager: domain.ReferencesManager) -> None:
+    manager.create_row(
+        "distance",
+        "methods",
+        adminapi.CreateReferenceRowRequest(
+            row={"id": "TRGB", "title": "TRGB"},
+        ),
+    )
+    manager.create_row(
+        "distance",
+        "calibrations",
+        adminapi.CreateReferenceRowRequest(
+            row={"id": "TRGB/test", "method_id": "TRGB"},
+        ),
+    )
+
+    description = {
+        "corrections": {
+            "extinction": {
+                "reddening_map": "1998ApJ...500..525S",
+                "R_V": 3.1,
+            }
+        }
+    }
+    manager.patch_row(
+        "distance",
+        "calibrations",
+        adminapi.PatchReferenceRowRequest(
+            key={"id": "TRGB/test"},
+            changes={"description": description},
+        ),
+    )
+
+    rows = manager.list_rows(
+        "distance",
+        "calibrations",
+        adminapi.ListReferenceRowsRequest(query="TRGB/test"),
+    )
+    assert rows.items[0].row["description"] == description
+
+
 def test_unknown_table_rejected(manager: domain.ReferencesManager) -> None:
     with pytest.raises(NotFoundError):
         manager.list_rows(
