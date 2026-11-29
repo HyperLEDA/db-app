@@ -1,7 +1,7 @@
 import pytest
 
 from app.lib.crossmatch.data import candidates_to_metadata
-from app.lib.crossmatch.matching import distribution_key, distribution_rows, results_to_rows
+from app.lib.crossmatch.matching import distribution_key, distribution_rows, group_inputs, results_to_rows
 from app.lib.crossmatch.models import (
     CrossmatchResult,
     CrossmatchStatus,
@@ -10,9 +10,47 @@ from app.lib.crossmatch.models import (
     RecordEvidence,
     TriageStatus,
 )
-from app.lib.crossmatch.parameters import decide_matched, parameters_payload
+from app.lib.crossmatch.parameters import decide_matched, evaluate_candidate, parameters_payload
 from app.lib.crossmatch.resolver import Resolver
 from app.lib.storage import enums
+
+
+def test_group_inputs_converts_cz_km_s_to_redshift() -> None:
+    grouped = group_inputs(
+        [
+            {
+                "id": "r1",
+                "ra": 230.73,
+                "dec": 30.98,
+                "design": "SDSS J152255.57+305907.3",
+                "cz": 25.417267,
+                "type_name": "*",
+                "neighbor_pgcs": [54902],
+                "neighbor_ras": [230.730],
+                "neighbor_decs": [30.985],
+                "neighbor_designs": ["PGC 54902"],
+                "neighbor_types": ["G"],
+                "neighbor_czs": [24075.643],
+            }
+        ]
+    )
+    record = grouped["r1"]
+    assert record["new_redshift"] == pytest.approx(0.00008478, abs=1e-8)
+    assert record["candidates"][0][4] == pytest.approx(0.08031, abs=1e-5)
+
+    matches = evaluate_candidate(
+        RecordEvidence(neighbors=[], record_redshift=record["new_redshift"]),
+        Neighbor(
+            pgc=54902,
+            ra=230.730,
+            dec=30.985,
+            distance_deg=0.0,
+            redshift=record["candidates"][0][4],
+        ),
+        (Parameter.COORDINATES, Parameter.REDSHIFT),
+        redshift_tolerance=0.05,
+    )
+    assert matches[Parameter.REDSHIFT] is False
 
 
 @pytest.mark.parametrize(

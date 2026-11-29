@@ -2,6 +2,9 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from astropy import units as u
+
+from app.lib import astronomy
 from app.lib.crossmatch.models import (
     CrossmatchResult,
     CrossmatchStatus,
@@ -16,8 +19,13 @@ from app.lib.crossmatch.parameters import parameters_payload
 from app.lib.crossmatch.resolver import Resolver
 from app.lib.storage import enums
 
-C_M_S = 299792458
 DistributionKey = tuple[CrossmatchStatus, TriageStatus, tuple[tuple[Parameter, bool], ...]]
+
+
+def _cz_to_z(cz: float | None) -> float | None:
+    if cz is None:
+        return None
+    return astronomy.heliocentric_cz_to_z(float(cz) * u.Unit("km/s"))
 
 
 def distribution_key(result: CrossmatchResult) -> DistributionKey:
@@ -82,7 +90,7 @@ def _candidates(row: Mapping[str, Any]) -> list[tuple[Any, ...]]:
     if row["neighbor_pgcs"] is None:
         return []
     return [
-        (ra, dec, int(pgc), design, float(cz) / C_M_S if cz is not None else None, type_name)
+        (ra, dec, int(pgc), design, _cz_to_z(cz), type_name)
         for pgc, ra, dec, design, type_name, cz in zip(
             row["neighbor_pgcs"],
             row["neighbor_ras"],
@@ -101,7 +109,7 @@ def group_inputs(inputs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any
             "new_ra": row["ra"],
             "new_dec": row["dec"],
             "new_design": row["design"],
-            "new_redshift": float(row["cz"]) / C_M_S if row["cz"] is not None else None,
+            "new_redshift": _cz_to_z(row["cz"]),
             "new_type": row["type_name"],
             "candidates": _candidates(row),
         }
