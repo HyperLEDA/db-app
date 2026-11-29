@@ -77,13 +77,13 @@ jobs:
         run: make install-dev
 
       - name: Download AdminAPI image
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: docker-image-adminapi
           path: images/adminapi
 
       - name: Download DataAPI image
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: docker-image-dataapi
           path: images/dataapi
