@@ -85,12 +85,13 @@ def test_merge_multiple_sources_onto_target(
     )
 
     response = manager.merge_pgcs(
-        adminapi.MergePgcsRequest(target_pgc=target_pgc, source_pgcs=[source_a, source_b]),
+        adminapi.MergePgcsRequest(
+            merges=[adminapi.MergePgcsMerge(target_pgc=target_pgc, source_pgcs=[source_a, source_b])],
+        ),
     )
 
-    assert response.target_pgc == target_pgc
-    assert response.merged_pgcs == [source_a, source_b]
     assert response.reassigned_records == 2
+    assert response.merges == 1
     assert _pgc_for(pg_storage, target_id) == target_pgc
     assert _pgc_for(pg_storage, source_a_id) == target_pgc
     assert _pgc_for(pg_storage, source_b_id) == target_pgc
@@ -103,14 +104,67 @@ def test_merge_multiple_sources_onto_target(
     assert table_mt.replace(tzinfo=datetime.UTC) > old_dt
 
 
+def test_merge_batch_multiple_targets(
+    repo: repository.Repository,
+    manager: pgc.PgcManager,
+    pg_storage: PostgresTestStorage,
+) -> None:
+    records = {
+        str(uuid.uuid4()): 1000,
+        str(uuid.uuid4()): 1001,
+        str(uuid.uuid4()): 2000,
+        str(uuid.uuid4()): 2001,
+        str(uuid.uuid4()): 2002,
+    }
+    _register_with_pgcs(repo, "merge_batch", records)
+    ids = list(records.keys())
+
+    response = manager.merge_pgcs(
+        adminapi.MergePgcsRequest(
+            merges=[
+                adminapi.MergePgcsMerge(target_pgc=1000, source_pgcs=[1001]),
+                adminapi.MergePgcsMerge(target_pgc=2000, source_pgcs=[2001, 2002]),
+            ],
+        ),
+    )
+
+    assert response.reassigned_records == 3
+    assert response.merges == 2
+    assert _pgc_for(pg_storage, ids[0]) == 1000
+    assert _pgc_for(pg_storage, ids[1]) == 1000
+    assert _pgc_for(pg_storage, ids[2]) == 2000
+    assert _pgc_for(pg_storage, ids[3]) == 2000
+    assert _pgc_for(pg_storage, ids[4]) == 2000
+
+
 def test_reject_target_in_sources() -> None:
     with pytest.raises(pydantic.ValidationError):
-        adminapi.MergePgcsRequest(target_pgc=100, source_pgcs=[100, 200])
+        adminapi.MergePgcsMerge(target_pgc=100, source_pgcs=[100, 200])
 
 
 def test_reject_duplicate_sources() -> None:
     with pytest.raises(pydantic.ValidationError):
-        adminapi.MergePgcsRequest(target_pgc=100, source_pgcs=[200, 200])
+        adminapi.MergePgcsMerge(target_pgc=100, source_pgcs=[200, 200])
+
+
+def test_reject_duplicate_targets() -> None:
+    with pytest.raises(pydantic.ValidationError):
+        adminapi.MergePgcsRequest(
+            merges=[
+                adminapi.MergePgcsMerge(target_pgc=100, source_pgcs=[200]),
+                adminapi.MergePgcsMerge(target_pgc=100, source_pgcs=[300]),
+            ],
+        )
+
+
+def test_reject_source_also_target() -> None:
+    with pytest.raises(pydantic.ValidationError):
+        adminapi.MergePgcsRequest(
+            merges=[
+                adminapi.MergePgcsMerge(target_pgc=100, source_pgcs=[200]),
+                adminapi.MergePgcsMerge(target_pgc=300, source_pgcs=[100]),
+            ],
+        )
 
 
 def test_reject_missing_target(repo: repository.Repository, manager: pgc.PgcManager) -> None:
@@ -120,7 +174,9 @@ def test_reject_missing_target(repo: repository.Repository, manager: pgc.PgcMana
 
     with pytest.raises(errors.NotFoundError):
         manager.merge_pgcs(
-            adminapi.MergePgcsRequest(target_pgc=missing_target, source_pgcs=[source_pgc]),
+            adminapi.MergePgcsRequest(
+                merges=[adminapi.MergePgcsMerge(target_pgc=missing_target, source_pgcs=[source_pgc])],
+            ),
         )
 
 
@@ -131,5 +187,7 @@ def test_reject_missing_source(repo: repository.Repository, manager: pgc.PgcMana
 
     with pytest.raises(errors.NotFoundError):
         manager.merge_pgcs(
-            adminapi.MergePgcsRequest(target_pgc=target_pgc, source_pgcs=[missing_source]),
+            adminapi.MergePgcsRequest(
+                merges=[adminapi.MergePgcsMerge(target_pgc=target_pgc, source_pgcs=[missing_source])],
+            ),
         )
