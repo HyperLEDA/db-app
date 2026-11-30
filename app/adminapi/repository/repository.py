@@ -198,8 +198,8 @@ class Repository(postgres.TransactionalPGRepository):
     def estimate_submit_eligible_percent(self, selection: crossmatch_submit.SubmitSelection) -> float:
         return self._layer0_records.estimate_submit_eligible_percent(selection)
 
-    def merge_pgcs(self, target_pgc: int, source_pgcs: list[int]) -> int:
-        return self._layer0_records.merge_pgcs(target_pgc, source_pgcs)
+    def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
+        return self._layer0_records.merge_pgcs(merges)
 
     def get_column_units(self, catalog: layer1_catalogs.Catalog) -> dict[str, str]:
         return self._layer1.get_column_units(catalog)

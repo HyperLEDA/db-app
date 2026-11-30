@@ -473,25 +473,43 @@ class AssignRecordPgcsResponse(pydantic.BaseModel):
     pass
 
 
-class MergePgcsRequest(WriteRequest):
+class MergePgcsMerge(pydantic.BaseModel):
     target_pgc: int
     source_pgcs: list[int] = pydantic.Field(min_length=1)
 
     @pydantic.model_validator(mode="after")
-    def check_sources(self) -> "MergePgcsRequest":
+    def check_sources(self) -> "MergePgcsMerge":
         if self.target_pgc in self.source_pgcs:
             raise ValueError("target_pgc must not appear in source_pgcs")
-
         if len(self.source_pgcs) != len(set(self.source_pgcs)):
             raise ValueError("source_pgcs must not contain duplicates")
+        return self
 
+
+class MergePgcsRequest(WriteRequest):
+    merges: list[MergePgcsMerge] = pydantic.Field(min_length=1)
+
+    @pydantic.model_validator(mode="after")
+    def check_batch(self) -> "MergePgcsRequest":
+        targets = [merge.target_pgc for merge in self.merges]
+        if len(targets) != len(set(targets)):
+            raise ValueError("duplicate target_pgc in merges")
+
+        target_set = set(targets)
+        seen_sources: set[int] = set()
+        for merge in self.merges:
+            for source_pgc in merge.source_pgcs:
+                if source_pgc in target_set:
+                    raise ValueError(f"source_pgc {source_pgc} is also a target_pgc in the same request")
+                if source_pgc in seen_sources:
+                    raise ValueError(f"source_pgc {source_pgc} appears in multiple merges")
+                seen_sources.add(source_pgc)
         return self
 
 
 class MergePgcsResponse(pydantic.BaseModel):
-    target_pgc: int
-    merged_pgcs: list[int]
     reassigned_records: int
+    merges: int
 
 
 class CatalogField(pydantic.BaseModel):

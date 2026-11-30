@@ -106,18 +106,32 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         )
         return [int(row["id"]) for row in rows]
 
-    def merge_pgcs(self, target_pgc: int, source_pgcs: list[int]) -> int:
+    def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
+        if not merges:
+            return 0
+
+        source_pgcs: list[int] = []
+        target_pgcs: list[int] = []
+        touched_pgcs: list[int] = []
+        for target_pgc, sources in merges:
+            touched_pgcs.append(target_pgc)
+            for source_pgc in sources:
+                source_pgcs.append(source_pgc)
+                target_pgcs.append(target_pgc)
+                touched_pgcs.append(source_pgc)
+
         rows = self._storage.query(
             """
-            UPDATE layer0.records
-            SET pgc = %s
-            WHERE pgc = ANY(%s)
-            RETURNING id
+            UPDATE layer0.records AS r
+            SET pgc = v.target_pgc
+            FROM unnest(%s::int[], %s::int[]) AS v(source_pgc, target_pgc)
+            WHERE r.pgc = v.source_pgc
+            RETURNING r.id
             """,
-            params=[target_pgc, source_pgcs],
+            params=[source_pgcs, target_pgcs],
         )
         with rawdata_table(self._storage, record_ids=[row["id"] for row in rows]):
-            touch_pgcs(self._storage, [target_pgc, *source_pgcs])
+            touch_pgcs(self._storage, touched_pgcs)
         return len(rows)
 
     def sample_crossmatch_records(

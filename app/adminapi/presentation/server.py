@@ -380,8 +380,8 @@ At least one status block must be present.
                 http.HTTPMethod.POST,
                 api.merge_pgcs,
                 "Merge PGC objects",
-                """Reassigns all layer0 records from one or more source PGCs to a target PGC.
-Source PGC identifiers themselves are not removed.""",
+                """Reassigns layer0 records for one or more merges in a single request.
+Each merge maps source PGCs onto one target PGC. Source PGC identifiers themselves are not removed.""",
                 requires_auth=True,
                 audit_action=True,
             ),

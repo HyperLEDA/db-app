@@ -11,19 +11,14 @@ class PgcManager:
         self._repo = repo
 
     def merge_pgcs(self, r: spec.MergePgcsRequest) -> spec.MergePgcsResponse:
-        all_pgcs = [r.target_pgc, *r.source_pgcs]
+        all_pgcs = [pgc for merge in r.merges for pgc in (merge.target_pgc, *merge.source_pgcs)]
         existing = self._repo.get_existing_pgcs(all_pgcs)
-        if r.target_pgc not in existing:
-            raise NotFoundError(entity_name="pgc", entity=str(r.target_pgc))
-        for source_pgc in r.source_pgcs:
-            if source_pgc not in existing:
-                raise NotFoundError(entity_name="pgc", entity=str(source_pgc))
+        for pgc in all_pgcs:
+            if pgc not in existing:
+                raise NotFoundError(entity_name="pgc", entity=str(pgc))
 
+        merges = [(merge.target_pgc, list(merge.source_pgcs)) for merge in r.merges]
         with self._repo.with_tx():
-            reassigned_records = self._repo.merge_pgcs(r.target_pgc, r.source_pgcs)
+            reassigned_records = self._repo.merge_pgcs(merges)
 
-        return spec.MergePgcsResponse(
-            target_pgc=r.target_pgc,
-            merged_pgcs=list(r.source_pgcs),
-            reassigned_records=reassigned_records,
-        )
+        return spec.MergePgcsResponse(reassigned_records=reassigned_records, merges=len(merges))
