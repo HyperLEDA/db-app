@@ -499,3 +499,90 @@ def test_get_new_photometry_records_defaults_null_e_mag(
         for pgc, band, mag, e_mag in zip(result["pgc"], result["band"], result["mag"], result["e_mag"], strict=True)
     }
     assert by_pgc == {10: ("V", 12.5, 0.1), 20: ("B", 14.0, 0.3)}
+
+
+@pytest.mark.parametrize("bulk_threshold", [2_000, 1])
+def test_iter_new_photometry_batches_small_and_bulk_modes(
+    repo: repository.Repository,
+    storage: postgres.PgStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    bulk_threshold: int,
+) -> None:
+    monkeypatch.setattr("app.tasks.repository.repository.BULK_NEW_RECORDS_PGC_THRESHOLD", bulk_threshold)
+    _get_table(storage, "phot_batches")
+    layer_seed.register_records(storage, "phot_batches", ["r10a", "r10b", "r15_empty", "r20", "r30"])
+    layer_seed.register_pgcs(storage, [10, 15, 20, 30])
+    layer_seed.upsert_pgc(storage, {"r10a": 10, "r10b": 10, "r15_empty": 15, "r20": 20, "r30": 30})
+    layer_seed.save_structured_data(
+        storage,
+        layer1.PhotometryTotalCatalogObject.layer1_table(),
+        ["band", "mag", "e_mag", "method"],
+        ["r10a", "r10b", "r20", "r30"],
+        [
+            ["V", 12.0, 0.1, "psf"],
+            ["B", 13.0, None, "model"],
+            ["V", 14.0, 0.2, "psf"],
+            ["R", 15.0, 0.15, "psf"],
+        ],
+        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    )
+
+    dt = datetime.datetime.fromtimestamp(0, tz=datetime.UTC)
+    observed: list[tuple[int, list[int], dict[tuple[int, str], float], list[str]]] = []
+    for offset, batch in repo.iter_new_photometry_batches(dt, batch_size=2):
+        pgcs = [int(p) for p in batch["pgc"]]
+        by_pgc_band = {
+            (int(p), str(b)): float(e) for p, b, e in zip(batch["pgc"], batch["band"], batch["e_mag"], strict=True)
+        }
+        datatypes = [str(d) for d in batch["datatype"]]
+        observed.append((offset, pgcs, by_pgc_band, datatypes))
+        repo.save(
+            "layer2.photometry_total",
+            table.QTable({"pgc": [pgcs[0]], "band": ["V"], "mag": [12.0], "e_mag": [0.1]}),
+            delete_pgcs=sorted(set(pgcs)),
+        )
+
+    assert len(observed) == 2
+    assert observed[0][0] == 0
+    assert observed[0][1] == [10, 10, 20]
+    assert observed[0][2] == pytest.approx({(10, "V"): 0.1, (10, "B"): 0.3, (20, "V"): 0.2})
+    assert observed[0][3] == ["regular", "regular", "regular"]
+    assert observed[1][0] == 20
+    assert observed[1][1] == [30]
+    assert observed[1][2] == pytest.approx({(30, "R"): 0.15})
+
+    future = datetime.datetime.now(tz=datetime.UTC) + datetime.timedelta(days=1)
+    assert list(repo.iter_new_photometry_batches(future, batch_size=2)) == []
+
+
+def test_get_orphaned_pgcs_deduplicates_multi_band_photometry_rows(
+    repo: repository.Repository,
+    storage: postgres.PgStorage,
+) -> None:
+    _get_table(storage, "phot_orphan")
+    layer_seed.register_records(storage, "phot_orphan", ["r_linked"])
+    layer_seed.register_pgcs(storage, [100, 200])
+    layer_seed.upsert_pgc(storage, {"r_linked": 100})
+    layer_seed.save_structured_data(
+        storage,
+        layer1.PhotometryTotalCatalogObject.layer1_table(),
+        ["band", "mag", "e_mag", "method"],
+        ["r_linked"],
+        [["V", 12.0, 0.1, "psf"]],
+        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    )
+    repo.save(
+        "layer2.photometry_total",
+        table.QTable(
+            {
+                "pgc": [100, 200, 200, 200],
+                "band": ["V", "B", "V", "R"],
+                "mag": [12.0, 13.0, 12.5, 12.1],
+                "e_mag": [0.1, 0.1, 0.1, 0.1],
+            }
+        ),
+    )
+
+    orphaned = repo.get_orphaned_pgcs([layer2.Catalog.PHOTOMETRY__TOTAL])
+
+    assert orphaned == {"layer2.photometry_total": [200]}

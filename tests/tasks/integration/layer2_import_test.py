@@ -249,3 +249,78 @@ def test_import_photometry_saves_averaged_bands(
     assert float(by_band["V"]["mag"]) == pytest.approx(13.0)
     assert float(by_band["B"]["mag"]) == pytest.approx(15.0)
     assert float(by_band["B"]["e_mag"]) == pytest.approx(layer2_import_photometry.DEFAULT_E_MAG)
+
+
+def test_import_all_catalogs_streams_records(
+    storage: postgres.PgStorage,
+    layer2_import_task: layer2_import.Layer2ImportTask,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.tasks.repository.repository.BULK_NEW_RECORDS_PGC_THRESHOLD", 0)
+    _ = _get_table(storage, "test_import_all_stream")
+    layer_seed.register_records(storage, "test_import_all_stream", ["s1", "s2"])
+    layer_seed.register_pgcs(storage, [9101, 9102])
+    layer_seed.upsert_pgc(storage, {"s1": 9101, "s2": 9102})
+    layer_seed.save_structured_data(
+        storage,
+        "designation.data",
+        ["design"],
+        ["s1", "s2"],
+        [["NGC 9101"], ["NGC 9102"]],
+        conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
+    )
+    layer_seed.save_structured_data(
+        storage,
+        "icrs.data",
+        ["ra", "e_ra", "dec", "e_dec"],
+        ["s1", "s2"],
+        [[10.0, 0.1, 20.0, 0.1], [30.0, 0.1, 40.0, 0.1]],
+    )
+    layer_seed.save_structured_data(
+        storage,
+        layer1.RedshiftCatalogObject.layer1_table(),
+        ["cz", "e_cz"],
+        ["s1", "s2"],
+        [[1500.0, 15.0], [2500.0, None]],
+        conflict_keys=layer1.RedshiftCatalogObject.layer1_primary_keys(),
+    )
+    layer_seed.save_structured_data(
+        storage,
+        layer1.MorphologyTCatalogObject.layer1_table(),
+        ["value", "em_value", "ep_value", "method"],
+        ["s1", "s2"],
+        [[3.0, 0.5, 0.5, "expert"], [5.0, None, None, "expert"]],
+        conflict_keys=layer1.MorphologyTCatalogObject.layer1_primary_keys(),
+    )
+    layer_seed.save_structured_data(
+        storage,
+        layer1.GeometryCatalogObject.layer1_table(),
+        ["band", "method", "level", "isophote", "a", "b", "pa"],
+        ["s1", "s2"],
+        [["B", "isophotal", None, 25.0, 30.0, 15.0, 45.0], ["V", "petrosian", 50.0, None, 12.0, 8.0, 90.0]],
+        conflict_keys=layer1.GeometryCatalogObject.layer1_primary_keys(),
+    )
+    layer_seed.save_structured_data(
+        storage,
+        layer1.PhotometryTotalCatalogObject.layer1_table(),
+        ["band", "mag", "e_mag", "method"],
+        ["s1", "s2"],
+        [["V", 11.5, 0.05, "psf"], ["B", 13.5, None, "psf"]],
+        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    )
+
+    layer2_import_task.run()
+
+    cz_rows = storage.query("SELECT pgc, cz FROM layer2.cz WHERE pgc IN (9101, 9102) ORDER BY pgc")
+    assert [int(r["pgc"]) for r in cz_rows] == [9101, 9102]
+    morph_rows = storage.query("SELECT pgc, t, em FROM layer2.morphology WHERE pgc IN (9101, 9102) ORDER BY pgc")
+    assert [int(r["pgc"]) for r in morph_rows] == [9101, 9102]
+    assert morph_rows[1]["em"] is None
+    geom_rows = storage.query("SELECT pgc, a25, a_re FROM layer2.geometry WHERE pgc IN (9101, 9102) ORDER BY pgc")
+    assert [int(r["pgc"]) for r in geom_rows] == [9101, 9102]
+    assert float(geom_rows[0]["a25"]) == pytest.approx(30.0)
+    assert float(geom_rows[1]["a_re"]) == pytest.approx(12.0)
+    phot_rows = storage.query(
+        "SELECT pgc, band, mag FROM layer2.photometry_total WHERE pgc IN (9101, 9102) ORDER BY pgc"
+    )
+    assert [(int(r["pgc"]), str(r["band"])) for r in phot_rows] == [(9101, "V"), (9102, "B")]

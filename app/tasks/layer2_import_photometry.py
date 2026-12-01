@@ -6,7 +6,6 @@ import structlog
 from astropy import table
 
 from app.catalogs import layer2
-from app.lib import containers
 from app.lib.storage import enums
 from app.tasks import layer2_common, logging
 
@@ -112,11 +111,7 @@ class Layer2ImportPhotometryTask(layer2_common.Layer2CatalogImportTask):
         )
 
         objects_to_save = 0
-        for offset, tbl in containers.read_batches(
-            self.repository.get_new_photometry_records,
-            lambda data: len(data) == 0,
-            0,
-            lambda d, _: int(d["pgc"][-1]),
+        for offset, tbl in self.repository.iter_new_photometry_batches(
             last_update_dt,
             batch_size=self.batch_size,
         ):
@@ -125,7 +120,7 @@ class Layer2ImportPhotometryTask(layer2_common.Layer2CatalogImportTask):
                 saved = len(agg)
                 objects_to_save += saved
                 if not self.dry_run:
-                    pgcs = [int(pgc) for pgc in np.unique(np.asarray(tbl["pgc"]))]
+                    pgcs = np.unique(np.asarray(tbl["pgc"], dtype=np.int64)).tolist()
                     self.repository.save("layer2.photometry_total", agg, delete_pgcs=pgcs)
                 span.set_attribute("batch.objects_saved", saved)
                 span.set_attribute("batch.total_processed", objects_to_save)
