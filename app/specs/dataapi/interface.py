@@ -127,7 +127,6 @@ class NoteEntry(pydantic.BaseModel):
 class PhotometryTotalMeasurement(pydantic.BaseModel):
     band: str
     magsys: str | None
-    method: str
     wavelength: float
     mag: float
     e_mag: float | None

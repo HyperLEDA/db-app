@@ -92,7 +92,6 @@ def _photometry_total_measurement(measurement: model.PhotometryTotalMeasurement)
     return spec.PhotometryTotalMeasurement(
         band=measurement.band,
         magsys=measurement.magsys,
-        method=measurement.method,
         wavelength=measurement.wavelength,
         mag=measurement.mag,
         e_mag=measurement.e_mag,
@@ -146,7 +145,6 @@ class StructuredResponder(interface.ObjectResponder):
                     spec.PhotometryTotalMeasurement(
                         band=measurement.band,
                         magsys=measurement.magsys,
-                        method=measurement.method,
                         wavelength=measurement.wavelength,
                         mag=measurement.mag - a_ebv * ebv,
                         e_mag=measurement.e_mag,

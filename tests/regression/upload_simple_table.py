@@ -720,7 +720,7 @@ def check_pgc_photometry(session: lib.TestSession, name_prefix: str) -> None:
         for entry in catalogs["photometry_total"]:
             assert entry["wavelength"] > 0
             assert entry["mag"] is not None
-            assert entry["method"] == PHOTOMETRY_METHOD
+            assert entry["e_mag"] is not None
 
 
 def get_adminapi_session() -> lib.TestSession:

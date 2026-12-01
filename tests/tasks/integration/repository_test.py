@@ -473,3 +473,29 @@ def test_prune_and_migration_backfill(storage: postgres.PgStorage, repo: reposit
     assert [(row["pgc"], row["changed_at"].replace(tzinfo=datetime.UTC)) for row in rows] == [
         (12, datetime.datetime(2021, 1, 1, tzinfo=datetime.UTC))
     ]
+
+
+def test_get_new_photometry_records_defaults_null_e_mag(
+    repo: repository.Repository,
+    storage: postgres.PgStorage,
+) -> None:
+    _get_table(storage, "phot_table")
+    layer_seed.register_records(storage, "phot_table", ["r1", "r2"])
+    layer_seed.register_pgcs(storage, [10, 20])
+    layer_seed.upsert_pgc(storage, {"r1": 10, "r2": 20})
+    layer_seed.save_structured_data(
+        storage,
+        layer1.PhotometryTotalCatalogObject.layer1_table(),
+        ["band", "mag", "e_mag", "method"],
+        ["r1", "r2"],
+        [["V", 12.5, 0.1, "psf"], ["B", 14.0, None, "psf"]],
+        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    )
+
+    result = repo.get_new_photometry_records(datetime.datetime.fromtimestamp(0, tz=datetime.UTC), limit=10, offset=0)
+
+    by_pgc = {
+        int(pgc): (str(band), float(mag), float(e_mag))
+        for pgc, band, mag, e_mag in zip(result["pgc"], result["band"], result["mag"], result["e_mag"], strict=True)
+    }
+    assert by_pgc == {10: ("V", 12.5, 0.1), 20: ("B", 14.0, 0.3)}

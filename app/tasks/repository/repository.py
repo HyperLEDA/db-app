@@ -19,6 +19,7 @@ from app.lib.crossmatch.models import ParameterMatches
 from app.lib.storage import enums, mapping, postgres
 
 _DEFAULT_E_CZ = u.Quantity(100, u.Unit("km/s"))
+_DEFAULT_E_MAG = 0.3
 
 _MIN_MAX_TYPES = frozenset(
     {
@@ -269,6 +270,26 @@ class Repository(postgres.TransactionalPGRepository):
                 "waveref": [float(r["waveref"]) for r in rows],
                 "datatype": [r["datatype"].value for r in rows],
                 "kind": [str(r["kind"]) for r in rows],
+            }
+        )
+
+    def get_new_photometry_records(self, dt: datetime.datetime, limit: int, offset: int) -> table.QTable:
+        photometry_table = layer1.get_catalog_object_type(layer1.Catalog.PHOTOMETRY__TOTAL).layer1_table()
+        rows = self._query_new_pgc_records(
+            photometry_table,
+            "l1.band, l1.mag, l1.e_mag, t.datatype",
+            dt,
+            limit,
+            offset,
+            extra_joins="JOIN layer0.tables AS t ON o.table_id = t.id",
+        )
+        return table.QTable(
+            {
+                "pgc": [int(r["pgc"]) for r in rows],
+                "band": [str(r["band"]) for r in rows],
+                "mag": [float(r["mag"]) for r in rows],
+                "e_mag": [_DEFAULT_E_MAG if r["e_mag"] is None else float(r["e_mag"]) for r in rows],
+                "datatype": [r["datatype"].value for r in rows],
             }
         )
 

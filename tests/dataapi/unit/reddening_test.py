@@ -116,7 +116,6 @@ def test_build_response_returns_observed_and_corrected_photometry(
                         model.PhotometryTotalMeasurement(
                             band="V",
                             magsys="Vega",
-                            method="psf",
                             wavelength=5501.4,
                             mag=12.5,
                             e_mag=0.1,
@@ -126,7 +125,6 @@ def test_build_response_returns_observed_and_corrected_photometry(
                         model.PhotometryTotalMeasurement(
                             band="g",
                             magsys="AB",
-                            method="psf",
                             wavelength=4702.5,
                             mag=13.0,
                             e_mag=0.1,
@@ -179,7 +177,6 @@ def test_build_response_without_ebv_has_no_corrected_photometry(
                         model.PhotometryTotalMeasurement(
                             band="g",
                             magsys="AB",
-                            method="psf",
                             wavelength=4702.5,
                             mag=13.0,
                             e_mag=0.1,

@@ -8,7 +8,7 @@ import structlog
 from app import tasks
 from app.catalogs import layer1, layer2
 from app.lib.storage import postgres
-from app.tasks import layer2_common, layer2_import, repository
+from app.tasks import layer2_common, layer2_import, layer2_import_photometry, repository
 from tests.lib import layer_seed
 from tests.lib.postgres import PostgresTestStorage
 
@@ -186,7 +186,8 @@ def test_watermark_dry_run_and_late_change_log(
         layer2_import_task.run()
     expected = (run_start - layer2_common.WATERMARK_SAFETY_MARGIN).replace(tzinfo=None)
     for catalog in layer2_import.DEFAULT_CATALOGS:
-        assert repo.get_last_update_time(layer2.Catalog(catalog)) == expected
+        layer2_catalog = layer2.Catalog.PHOTOMETRY__TOTAL if catalog == "photometry" else layer2.Catalog(catalog)
+        assert repo.get_last_update_time(layer2_catalog) == expected
 
     watermark = repo.get_last_update_time(layer2.Catalog.OBJECTS)
     _ = _get_table(storage, "test_race")
@@ -209,3 +210,42 @@ def test_watermark_dry_run_and_late_change_log(
     obj = _object_row(storage, 7777)
     assert obj is not None
     assert obj["name"] == "race"
+
+
+def test_import_photometry_saves_averaged_bands(
+    storage: postgres.PgStorage,
+    pg_storage: PostgresTestStorage,
+) -> None:
+    _ = _get_table(storage, "test_import_photometry")
+    layer_seed.register_records(storage, "test_import_photometry", ["phot1"])
+    layer_seed.register_pgcs(storage, [8801])
+    layer_seed.upsert_pgc(storage, {"phot1": 8801})
+    storage.exec(
+        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
+        params=[8801, "R", 9.0, 0.1],
+    )
+    layer_seed.save_structured_data(
+        storage,
+        layer1.PhotometryTotalCatalogObject.layer1_table(),
+        ["band", "mag", "e_mag", "method"],
+        ["phot1", "phot1", "phot1"],
+        [["V", 12.0, 0.1, "psf"], ["V", 14.0, 0.1, "model"], ["B", 15.0, None, "psf"]],
+        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    )
+
+    task = layer2_import_photometry.Layer2ImportPhotometryTask(structlog.get_logger(), silent=True)
+    task.prepare(tasks.Config(storage=pg_storage.config))
+    try:
+        task.run()
+    finally:
+        task.cleanup()
+
+    rows = storage.query(
+        "SELECT band, mag, e_mag FROM layer2.photometry_total WHERE pgc = %s",
+        params=[8801],
+    )
+    by_band = {str(row["band"]): row for row in rows}
+    assert set(by_band) == {"B", "V"}
+    assert float(by_band["V"]["mag"]) == pytest.approx(13.0)
+    assert float(by_band["B"]["mag"]) == pytest.approx(15.0)
+    assert float(by_band["B"]["e_mag"]) == pytest.approx(layer2_import_photometry.DEFAULT_E_MAG)

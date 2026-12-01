@@ -346,17 +346,10 @@ def test_query_photometry_total(
     repo: repository.Repository,
     storage: postgres.PgStorage,
 ) -> None:
-    _get_table(storage, "phot_table")
-    layer_seed.register_records(storage, "phot_table", ["r1"])
     layer_seed.register_pgcs(storage, [5001])
-    layer_seed.upsert_pgc(storage, {"r1": 5001})
-    layer_seed.save_structured_data(
-        storage,
-        layer1.PhotometryTotalCatalogObject.layer1_table(),
-        ["band", "mag", "e_mag", "method"],
-        ["r1"],
-        [["V", 12.5, 0.1, "psf"]],
-        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    storage.exec(
+        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
+        params=[5001, "V", 12.5, 0.1],
     )
 
     result = repo.query_catalogs([layer2.Catalog.PHOTOMETRY__TOTAL], [5001])
@@ -368,7 +361,6 @@ def test_query_photometry_total(
     measurement = photometry.measurements[0]
     assert measurement.band == "V"
     assert measurement.magsys == "Vega"
-    assert measurement.method == "psf"
     assert measurement.photsys == "UBVRIJHKL"
     assert measurement.filter == "V"
     assert measurement.wavelength == pytest.approx(5501.40)

@@ -393,13 +393,13 @@ class Repository(postgres.TransactionalPGRepository):
             return {}
         rows = self._storage.query(
             """
-            SELECT p.pgc, p.band, p.magsys, p.method, p.wavelength, p.mag, p.e_mag,
+            SELECT p.pgc, p.band, p.mag, p.e_mag, cb.magsys, b.waveref AS wavelength,
                    b.photsys, b.name AS filter
             FROM layer2.photometry_total AS p
               JOIN photometry.calib_bands AS cb ON p.band = cb.id
               JOIN photometry.bands AS b ON cb.band = b.id
             WHERE p.pgc = ANY(%s)
-            ORDER BY p.pgc, p.wavelength
+            ORDER BY p.pgc, b.waveref
             """,
             params=[pgcs],
         )
@@ -409,7 +409,6 @@ class Repository(postgres.TransactionalPGRepository):
             measurement = model.PhotometryTotalMeasurement(
                 band=str(row["band"]),
                 magsys=str(row["magsys"]) if row.get("magsys") is not None else None,
-                method=str(row["method"]),
                 wavelength=float(row["wavelength"]),
                 mag=float(row["mag"]),
                 e_mag=float(row["e_mag"]) if row.get("e_mag") is not None else None,
