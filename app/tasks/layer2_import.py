@@ -9,6 +9,7 @@ from app.tasks import (
     layer2_import_geometry,
     layer2_import_morphology,
     layer2_import_objects,
+    layer2_import_photometry,
     layer2_import_redshift,
 )
 
@@ -17,9 +18,10 @@ CATALOG_TASKS = {
     "redshift": layer2_import_redshift.Layer2ImportRedshiftTask,
     "morphology": layer2_import_morphology.Layer2ImportMorphologyTask,
     "geometry": layer2_import_geometry.Layer2ImportGeometryTask,
+    "photometry": layer2_import_photometry.Layer2ImportPhotometryTask,
 }
 
-DEFAULT_CATALOGS: tuple[str, ...] = ("objects", "redshift", "morphology", "geometry")
+DEFAULT_CATALOGS: tuple[str, ...] = ("objects", "redshift", "morphology", "geometry", "photometry")
 
 
 @final

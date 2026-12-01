@@ -10,6 +10,7 @@ RAW_CATALOGS = [
     layer2.Catalog.REDSHIFT,
     layer2.Catalog.MORPHOLOGY,
     layer2.Catalog.GEOMETRY,
+    layer2.Catalog.PHOTOMETRY__TOTAL,
 ]
 
 

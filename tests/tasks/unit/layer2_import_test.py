@@ -12,6 +12,7 @@ from app.tasks import (
     layer2_import,
     layer2_import_geometry,
     layer2_import_morphology,
+    layer2_import_photometry,
     layer2_import_redshift,
 )
 
@@ -97,6 +98,46 @@ def test_mean_morphology_errors() -> None:
     )
     assert float(agg["em"][0]) == pytest.approx(0.3)
     assert float(agg["ep"][0]) == pytest.approx(0.7)
+
+
+def _photometry_table(
+    pgc: list[int],
+    band: list[str],
+    mag: list[float],
+    e_mag: list[float | None],
+    datatype: list[str],
+) -> table.QTable:
+    return table.QTable({"pgc": pgc, "band": band, "mag": mag, "e_mag": e_mag, "datatype": datatype})
+
+
+def test_aggregate_photometry_inverse_variance() -> None:
+    agg = layer2_import_photometry.aggregate_photometry(
+        _photometry_table([1, 1], ["V", "V"], [12.0, 13.0], [0.1, 0.2], ["regular", "regular"])
+    )
+    assert len(agg) == 1
+    assert float(agg["mag"][0]) == pytest.approx(12.2)
+    assert float(agg["e_mag"][0]) == pytest.approx((1.0 / 0.1**2 + 1.0 / 0.2**2) ** -0.5)
+
+
+def test_aggregate_photometry_excludes_compilation_per_band() -> None:
+    agg = layer2_import_photometry.aggregate_photometry(
+        _photometry_table(
+            [1, 1, 1],
+            ["V", "V", "B"],
+            [10.0, 20.0, 15.0],
+            [0.1, 0.1, 0.1],
+            ["regular", "compilation", "compilation"],
+        )
+    )
+    by_band = {str(band): i for i, band in enumerate(agg["band"])}
+    assert float(agg["mag"][by_band["V"]]) == pytest.approx(10.0)
+    assert float(agg["mag"][by_band["B"]]) == pytest.approx(15.0)
+
+
+def test_aggregate_photometry_defaults_null_error() -> None:
+    agg = layer2_import_photometry.aggregate_photometry(_photometry_table([1], ["V"], [12.0], [None], ["regular"]))
+    assert float(agg["mag"][0]) == pytest.approx(12.0)
+    assert float(agg["e_mag"][0]) == pytest.approx(layer2_import_photometry.DEFAULT_E_MAG)
 
 
 def test_morphology_per_pgc_compilation_filtering() -> None:
