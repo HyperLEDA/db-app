@@ -1,14 +1,15 @@
 import contextlib
 import datetime
 import json
-from collections.abc import Generator, Sequence
-from typing import Any, final
+from collections.abc import Callable, Generator, Iterator, Sequence
+from typing import Any, LiteralString, final
 
+import numpy as np
 import psycopg
 import structlog
 from astropy import table
 from astropy import units as u
-from psycopg import sql
+from psycopg import rows, sql
 
 from app.catalogs import layer0, layer1, layer2, table_statistics
 from app.lib import concurrency
@@ -18,8 +19,30 @@ from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch.models import ParameterMatches
 from app.lib.storage import enums, mapping, postgres
 
+BULK_NEW_RECORDS_PGC_THRESHOLD = 2_000
+_BULK_WORK_MEM = "128MB"
+_BULK_PARALLEL_WORKERS = 3
+_DATATYPE_DTYPE = f"U{max(len(member.value) for member in enums.DataType)}"
+
 _DEFAULT_E_CZ = u.Quantity(100, u.Unit("km/s"))
 _DEFAULT_E_MAG = 0.3
+
+_TABLES_JOIN = "JOIN layer0.tables AS t ON o.table_id = t.id"
+_GEOMETRY_SELECT_COLUMNS = """
+l1.a, l1.b, l1.pa, bands.id AS band, bands.waveref, t.datatype,
+CASE WHEN l1.method = 'isophotal' THEN 'd25' ELSE 're' END AS kind
+"""
+_GEOMETRY_EXTRA_JOINS = """
+JOIN layer0.tables AS t ON o.table_id = t.id
+JOIN photometry.calib_bands AS cb ON cb.id = l1.band
+JOIN photometry.bands AS bands ON bands.id = cb.band
+  AND bands.waveref < 15000
+  AND l1.a IS NOT NULL AND l1.b IS NOT NULL AND l1.pa IS NOT NULL
+  AND (
+    (l1.method = 'isophotal' AND l1.isophote BETWEEN 24.9 AND 25.1)
+    OR l1.level = 50
+  )
+"""
 
 _MIN_MAX_TYPES = frozenset(
     {
@@ -67,26 +90,55 @@ class Repository(postgres.TransactionalPGRepository):
 
     def get_orphaned_pgcs(self, raw_catalogs: list[layer2.Catalog]) -> dict[str, list[int]]:
         result: dict[str, list[int]] = {}
-        for catalog in raw_catalogs:
-            object_cls = layer2.get_catalog_object_type(catalog)
-            layer2_table = object_cls.table()
-            missing_sources = []
-            for source in object_cls.sources():
-                layer1_table = layer1.get_catalog_object_type(source).layer1_table()
-                missing_sources.append(f"""
-                    NOT EXISTS (
-                        SELECT 1
-                        FROM layer0.records r
-                        INNER JOIN {layer1_table} l1 ON l1.record_id = r.id
-                        WHERE r.pgc = l2.pgc
+        if not raw_catalogs:
+            return result
+
+        def _fetch_all(conn: psycopg.Connection[Any]) -> None:
+            with conn.transaction():
+                # Multi-million-row layer2/layer1 anti-joins must hash sequentially rather than
+                # nested-loop index scan by record_id, while staying within the 2 GB /dev/shm limit.
+                conn.execute("SET LOCAL enable_nestloop = off")
+                conn.execute(sql.SQL("SET LOCAL work_mem = {}").format(sql.Literal(_BULK_WORK_MEM)))
+                conn.execute(
+                    sql.SQL("SET LOCAL max_parallel_workers_per_gather = {}").format(
+                        sql.Literal(_BULK_PARALLEL_WORKERS)
                     )
-                """)
-            query = f"""
-                SELECT l2.pgc FROM {layer2_table} l2
-                WHERE {" AND ".join(missing_sources)}
-            """
-            rows_result = self._storage.query(query)
-            result[layer2_table] = [int(row["pgc"]) for row in rows_result]
+                )
+                conn.execute("SET LOCAL jit = off")
+                for catalog in raw_catalogs:
+                    object_cls = layer2.get_catalog_object_type(catalog)
+                    layer2_table = object_cls.table()
+                    l2_schema, l2_name = layer2_table.split(".", maxsplit=1)
+                    missing_sources: list[sql.Composed] = []
+                    for source in object_cls.sources():
+                        l1_table = layer1.get_catalog_object_type(source).layer1_table()
+                        l1_schema, l1_name = l1_table.split(".", maxsplit=1)
+                        missing_sources.append(
+                            sql.SQL(
+                                """
+                                NOT EXISTS (
+                                    SELECT 1
+                                    FROM layer0.records r
+                                    INNER JOIN {} l1 ON l1.record_id = r.id
+                                    WHERE r.pgc = l2.pgc
+                                )
+                                """
+                            ).format(sql.Identifier(l1_schema, l1_name))
+                        )
+                    query = sql.SQL("SELECT DISTINCT l2.pgc FROM {} AS l2 WHERE {}").format(
+                        sql.Identifier(l2_schema, l2_name),
+                        sql.SQL(" AND ").join(missing_sources),
+                    )
+                    with conn.cursor(row_factory=rows.tuple_row) as cur:
+                        cur.execute(query)
+                        result[layer2_table] = [int(row[0]) for row in cur.fetchall()]
+
+        thread_conn = self._storage.get_thread_conn()
+        if thread_conn is not None:
+            _fetch_all(thread_conn)
+        else:
+            with self._storage.get_pool().connection() as conn:
+                _fetch_all(conn)
         return result
 
     def remove_pgcs(self, raw_catalogs: list[layer2.Catalog], pgcs: list[int]) -> None:
@@ -190,6 +242,15 @@ class Repository(postgres.TransactionalPGRepository):
             }
         )
 
+    def _redshift_units(self) -> tuple[u.UnitBase, u.UnitBase, float]:
+        redshift_table = layer1.get_catalog_object_type(layer1.Catalog.REDSHIFT).layer1_table()
+        redshift_schema, redshift_name = redshift_table.split(".", maxsplit=1)
+        redshift_info = self.get_table_metadata(redshift_schema, redshift_name)
+        units = {name: col.unit for name, col in redshift_info.columns.items() if col.unit}
+        cz_unit = u.Unit(units["cz"])
+        e_cz_unit = u.Unit(units["e_cz"])
+        return cz_unit, e_cz_unit, float(_DEFAULT_E_CZ.to_value(e_cz_unit))
+
     def get_new_redshift_records(self, dt: datetime.datetime, limit: int, offset: int) -> table.QTable:
         rows = self._query_new_pgc_records(
             "cz.data",
@@ -197,24 +258,56 @@ class Repository(postgres.TransactionalPGRepository):
             dt,
             limit,
             offset,
-            extra_joins="JOIN layer0.tables AS t ON o.table_id = t.id",
+            extra_joins=_TABLES_JOIN,
         )
-        redshift_table = layer1.get_catalog_object_type(layer1.Catalog.REDSHIFT).layer1_table()
-        redshift_schema, redshift_name = redshift_table.split(".", maxsplit=1)
-        redshift_info = self.get_table_metadata(redshift_schema, redshift_name)
-        units = {name: col.unit for name, col in redshift_info.columns.items() if col.unit}
-        e_cz_unit = u.Unit(units["e_cz"])
-        default_e_cz = float(_DEFAULT_E_CZ.to_value(e_cz_unit))
+        cz_unit, e_cz_unit, default_e_cz = self._redshift_units()
         return table.QTable(
             {
                 "pgc": [int(r["pgc"]) for r in rows],
-                "cz": u.Quantity([float(r["cz"]) for r in rows], u.Unit(units["cz"])),
+                "cz": u.Quantity([float(r["cz"]) for r in rows], cz_unit),
                 "e_cz": u.Quantity(
                     [float(r["e_cz"]) if r["e_cz"] is not None else default_e_cz for r in rows],
                     e_cz_unit,
                 ),
                 "datatype": [r["datatype"].value for r in rows],
             }
+        )
+
+    def iter_new_redshift_batches(
+        self,
+        dt: datetime.datetime,
+        batch_size: int,
+    ) -> Iterator[tuple[int, table.QTable]]:
+        cz_unit, e_cz_unit, default_e_cz = self._redshift_units()
+
+        def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
+            cz_vals, e_cz_vals, datatypes = cols
+            return table.QTable(
+                {
+                    "pgc": np.asarray(pgcs, dtype=np.int64),
+                    "cz": u.Quantity(np.asarray(cz_vals, dtype=np.float64), cz_unit, copy=False),
+                    "e_cz": u.Quantity(
+                        np.fromiter(
+                            (default_e_cz if v is None else float(v) for v in e_cz_vals),
+                            dtype=np.float64,
+                            count=len(pgcs),
+                        ),
+                        e_cz_unit,
+                        copy=False,
+                    ),
+                    "datatype": np.fromiter((d.value for d in datatypes), dtype=_DATATYPE_DTYPE, count=len(pgcs)),
+                },
+                copy=False,
+            )
+
+        return self._iter_new_pgc_batches(
+            "cz.data",
+            "l1.cz, l1.e_cz, t.datatype",
+            ("int4", "float4", "float4", "common.datatype"),
+            _build,
+            dt,
+            batch_size,
+            extra_joins=_TABLES_JOIN,
         )
 
     def get_new_morphology_records(self, dt: datetime.datetime, limit: int, offset: int) -> table.QTable:
@@ -225,7 +318,7 @@ class Repository(postgres.TransactionalPGRepository):
             dt,
             limit,
             offset,
-            extra_joins="JOIN layer0.tables AS t ON o.table_id = t.id",
+            extra_joins=_TABLES_JOIN,
         )
         return table.QTable(
             {
@@ -237,28 +330,45 @@ class Repository(postgres.TransactionalPGRepository):
             }
         )
 
+    def iter_new_morphology_batches(
+        self,
+        dt: datetime.datetime,
+        batch_size: int,
+    ) -> Iterator[tuple[int, table.QTable]]:
+        morphology_table = layer1.get_catalog_object_type(layer1.Catalog.MORPHOLOGY__T).layer1_table()
+
+        def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
+            ts, ems, eps, datatypes = cols
+            return table.QTable(
+                {
+                    "pgc": np.asarray(pgcs, dtype=np.int64),
+                    "t": np.asarray(ts, dtype=np.float64),
+                    "em": [None if v is None else float(v) for v in ems],
+                    "ep": [None if v is None else float(v) for v in eps],
+                    "datatype": np.fromiter((d.value for d in datatypes), dtype=_DATATYPE_DTYPE, count=len(pgcs)),
+                },
+                copy=False,
+            )
+
+        return self._iter_new_pgc_batches(
+            morphology_table,
+            "l1.value, l1.em_value, l1.ep_value, t.datatype",
+            ("int4", "float4", "float4", "float4", "common.datatype"),
+            _build,
+            dt,
+            batch_size,
+            extra_joins=_TABLES_JOIN,
+        )
+
     def get_new_geometry_records(self, dt: datetime.datetime, limit: int, offset: int) -> table.QTable:
         geometry_table = layer1.get_catalog_object_type(layer1.Catalog.GEOMETRY).layer1_table()
         rows = self._query_new_pgc_records(
             geometry_table,
-            """
-            l1.a, l1.b, l1.pa, bands.id AS band, bands.waveref, t.datatype,
-            CASE WHEN l1.method = 'isophotal' THEN 'd25' ELSE 're' END AS kind
-            """,
+            _GEOMETRY_SELECT_COLUMNS,
             dt,
             limit,
             offset,
-            extra_joins="""
-            JOIN layer0.tables AS t ON o.table_id = t.id
-            JOIN photometry.calib_bands AS cb ON cb.id = l1.band
-            JOIN photometry.bands AS bands ON bands.id = cb.band
-              AND bands.waveref < 15000
-              AND l1.a IS NOT NULL AND l1.b IS NOT NULL AND l1.pa IS NOT NULL
-              AND (
-                (l1.method = 'isophotal' AND l1.isophote BETWEEN 24.9 AND 25.1)
-                OR l1.level = 50
-              )
-            """,
+            extra_joins=_GEOMETRY_EXTRA_JOINS,
         )
         return table.QTable(
             {
@@ -273,6 +383,39 @@ class Repository(postgres.TransactionalPGRepository):
             }
         )
 
+    def iter_new_geometry_batches(
+        self,
+        dt: datetime.datetime,
+        batch_size: int,
+    ) -> Iterator[tuple[int, table.QTable]]:
+        geometry_table = layer1.get_catalog_object_type(layer1.Catalog.GEOMETRY).layer1_table()
+
+        def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
+            a_vals, b_vals, pa_vals, bands, waverefs, datatypes, kinds = cols
+            return table.QTable(
+                {
+                    "pgc": np.asarray(pgcs, dtype=np.int64),
+                    "a": np.asarray(a_vals, dtype=np.float64),
+                    "b": np.asarray(b_vals, dtype=np.float64),
+                    "pa": np.asarray(pa_vals, dtype=np.float64),
+                    "band": np.asarray(bands, dtype=str),
+                    "waveref": np.asarray(waverefs, dtype=np.float64),
+                    "datatype": np.fromiter((d.value for d in datatypes), dtype=_DATATYPE_DTYPE, count=len(pgcs)),
+                    "kind": np.asarray(kinds, dtype=str),
+                },
+                copy=False,
+            )
+
+        return self._iter_new_pgc_batches(
+            geometry_table,
+            _GEOMETRY_SELECT_COLUMNS,
+            ("int4", "float4", "float4", "float4", "text", "float4", "common.datatype", "text"),
+            _build,
+            dt,
+            batch_size,
+            extra_joins=_GEOMETRY_EXTRA_JOINS,
+        )
+
     def get_new_photometry_records(self, dt: datetime.datetime, limit: int, offset: int) -> table.QTable:
         photometry_table = layer1.get_catalog_object_type(layer1.Catalog.PHOTOMETRY__TOTAL).layer1_table()
         rows = self._query_new_pgc_records(
@@ -281,7 +424,7 @@ class Repository(postgres.TransactionalPGRepository):
             dt,
             limit,
             offset,
-            extra_joins="JOIN layer0.tables AS t ON o.table_id = t.id",
+            extra_joins=_TABLES_JOIN,
         )
         return table.QTable(
             {
@@ -291,6 +434,40 @@ class Repository(postgres.TransactionalPGRepository):
                 "e_mag": [_DEFAULT_E_MAG if r["e_mag"] is None else float(r["e_mag"]) for r in rows],
                 "datatype": [r["datatype"].value for r in rows],
             }
+        )
+
+    def iter_new_photometry_batches(
+        self,
+        dt: datetime.datetime,
+        batch_size: int,
+    ) -> Iterator[tuple[int, table.QTable]]:
+        photometry_table = layer1.get_catalog_object_type(layer1.Catalog.PHOTOMETRY__TOTAL).layer1_table()
+
+        def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
+            bands, mags, e_mags, datatypes = cols
+            return table.QTable(
+                {
+                    "pgc": np.asarray(pgcs, dtype=np.int64),
+                    "band": np.asarray(bands, dtype=str),
+                    "mag": np.asarray(mags, dtype=np.float64),
+                    "e_mag": np.fromiter(
+                        (_DEFAULT_E_MAG if v is None else float(v) for v in e_mags),
+                        dtype=np.float64,
+                        count=len(pgcs),
+                    ),
+                    "datatype": np.fromiter((d.value for d in datatypes), dtype=_DATATYPE_DTYPE, count=len(pgcs)),
+                },
+                copy=False,
+            )
+
+        return self._iter_new_pgc_batches(
+            photometry_table,
+            "l1.band, l1.mag, l1.e_mag, t.datatype",
+            ("int4", "text", "float4", "float4", "common.datatype"),
+            _build,
+            dt,
+            batch_size,
+            extra_joins=_TABLES_JOIN,
         )
 
     def get_error_object_types(self) -> set[str]:
@@ -622,6 +799,10 @@ class Repository(postgres.TransactionalPGRepository):
         except psycopg.errors.ForeignKeyViolation as e:
             raise RuntimeError(layer1.format_foreign_key_violation(e)) from e
 
+    def analyze(self, table_name: str) -> None:
+        schema, name = table_name.split(".", maxsplit=1)
+        self._storage.exec(sql.SQL("ANALYZE {}").format(sql.Identifier(schema, name)))
+
     def vacuum_analyze(self, table_name: str) -> None:
         schema, name = table_name.split(".", maxsplit=1)
         self._storage.exec(sql.SQL("VACUUM (ANALYZE) {}").format(sql.Identifier(schema, name)))
@@ -631,6 +812,112 @@ class Repository(postgres.TransactionalPGRepository):
             table_id = layer0.require_table_id(self._storage, table_name)
             layer0.touch_tables(self._storage, [table_id])
             layer0.touch_table_pgcs(self._storage, table_id)
+
+    def _probe_changed_pgcs(self, dt: datetime.datetime, limit: int) -> list[int]:
+        rows_result = self._storage.query(
+            """
+            SELECT DISTINCT pgc
+            FROM common.pgc_changes
+            WHERE changed_at > %s
+            ORDER BY pgc ASC
+            LIMIT %s
+            """,
+            params=[dt, limit],
+        )
+        return [int(row["pgc"]) for row in rows_result]
+
+    def _iter_new_pgc_batches(
+        self,
+        layer1_table: str,
+        select_columns: LiteralString,
+        copy_types: Sequence[str],
+        build_table: Callable[[list[int], Sequence[list[Any]]], table.QTable],
+        dt: datetime.datetime,
+        batch_size: int,
+        *,
+        extra_joins: LiteralString = "",
+    ) -> Iterator[tuple[int, table.QTable]]:
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+
+        probed_pgcs = self._probe_changed_pgcs(dt, BULK_NEW_RECORDS_PGC_THRESHOLD + 1)
+        if not probed_pgcs:
+            return
+
+        l1_schema, l1_name = layer1_table.split(".", maxsplit=1)
+        l1_ident = sql.Identifier(l1_schema, l1_name)
+        bulk = len(probed_pgcs) > BULK_NEW_RECORDS_PGC_THRESHOLD
+        if bulk:
+            select_query = sql.SQL(
+                """
+                SELECT o.pgc, {}
+                FROM {} AS l1
+                JOIN layer0.records AS o ON l1.record_id = o.id
+                {}
+                WHERE o.pgc IN (
+                    SELECT pgc
+                    FROM common.pgc_changes
+                    WHERE changed_at > %s
+                )
+                ORDER BY o.pgc ASC
+                """
+            ).format(sql.SQL(select_columns), l1_ident, sql.SQL(extra_joins))
+            params: list[Any] = [dt]
+        else:
+            select_query = sql.SQL(
+                """
+                SELECT o.pgc, {}
+                FROM layer0.records AS o
+                JOIN {} AS l1 ON l1.record_id = o.id
+                {}
+                WHERE o.pgc = ANY(%s::int[])
+                ORDER BY o.pgc ASC
+                """
+            ).format(sql.SQL(select_columns), l1_ident, sql.SQL(extra_joins))
+            params = [probed_pgcs]
+
+        # COPY TO STDOUT preserves parallel query execution (unlike server-side cursors)
+        # and streams on a dedicated read-only connection so save() can commit batches separately.
+        copy_query = sql.SQL("COPY ({}) TO STDOUT (FORMAT BINARY)").format(select_query)
+        ncols = len(copy_types) - 1
+        with self._storage.get_pool().connection() as conn:
+            with conn.transaction():
+                conn.execute("SET TRANSACTION READ ONLY")
+                if bulk:
+                    # Index lookups by record_id are random disk reads across layer1 heaps;
+                    # 128 MB across 3 workers keeps Parallel Hash within the 2 GB /dev/shm limit.
+                    conn.execute("SET LOCAL enable_nestloop = off")
+                    conn.execute(sql.SQL("SET LOCAL work_mem = {}").format(sql.Literal(_BULK_WORK_MEM)))
+                    conn.execute(
+                        sql.SQL("SET LOCAL max_parallel_workers_per_gather = {}").format(
+                            sql.Literal(_BULK_PARALLEL_WORKERS)
+                        )
+                    )
+                    conn.execute("SET LOCAL jit = off")
+                with conn.cursor() as cur:
+                    with cur.copy(copy_query, params) as copy:
+                        copy.set_types(copy_types)
+                        pgcs: list[int] = []
+                        cols: list[list[Any]] = [[] for _ in range(ncols)]
+                        distinct_pgcs = 0
+                        prev_pgc: int | None = None
+                        offset = 0
+                        for row in copy.rows():
+                            pgc = int(row[0])
+                            if pgc != prev_pgc:
+                                if distinct_pgcs >= batch_size and prev_pgc is not None:
+                                    yield offset, build_table(pgcs, cols)
+                                    offset = prev_pgc
+                                    pgcs = []
+                                    cols = [[] for _ in range(ncols)]
+                                    distinct_pgcs = 0
+                                prev_pgc = pgc
+                                distinct_pgcs += 1
+                            pgcs.append(pgc)
+                            for idx in range(ncols):
+                                cols[idx].append(row[idx + 1])
+                        if pgcs:
+                            yield offset, build_table(pgcs, cols)
 
     def _query_new_pgc_records(
         self,

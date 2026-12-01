@@ -106,6 +106,8 @@ class Layer2CatalogImportTask(Layer2StorageTask, abc.ABC):
 
     def finalize_catalog(self, catalog: layer2.Catalog) -> int:
         orphans_to_delete = 0
+        if not self.dry_run:
+            self.repository.analyze(layer2.get_catalog_object_type(catalog).table())
         if self.cleanup_orphans:
             orphaned = self.repository.get_orphaned_pgcs([catalog])
             pgcs_to_remove = [pgc for pgcs in orphaned.values() for pgc in pgcs]

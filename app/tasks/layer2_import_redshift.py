@@ -8,7 +8,7 @@ from astropy import table
 from astropy import units as u
 
 from app.catalogs import layer2
-from app.lib import astronomy, containers
+from app.lib import astronomy
 from app.tasks import layer2_common, logging
 
 
@@ -170,11 +170,7 @@ class Layer2ImportRedshiftTask(layer2_common.Layer2CatalogImportTask):
         )
 
         objects_to_save = 0
-        for offset, tbl in containers.read_batches(
-            self.repository.get_new_redshift_records,
-            lambda data: len(data) == 0,
-            0,
-            lambda d, _: int(d["pgc"][-1]),
+        for offset, tbl in self.repository.iter_new_redshift_batches(
             last_update_dt,
             batch_size=self.batch_size,
         ):
