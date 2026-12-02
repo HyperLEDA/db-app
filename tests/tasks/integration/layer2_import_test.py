@@ -191,7 +191,7 @@ def test_watermark_dry_run_and_late_change_log(
     with mock.patch.object(layer2_import_task.repository, "get_database_time", return_value=run_start):
         layer2_import_task.run()
     expected = (run_start - layer2_common.WATERMARK_SAFETY_MARGIN).replace(tzinfo=None)
-    for catalog in layer2_import.DEFAULT_CATALOGS:
+    for catalog in layer2_import.CATALOG_TASKS:
         layer2_catalog = layer2.Catalog.PHOTOMETRY__TOTAL if catalog == "photometry" else layer2.Catalog(catalog)
         assert repo.get_last_update_time(layer2_catalog) == expected
 

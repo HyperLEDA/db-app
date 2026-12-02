@@ -294,27 +294,6 @@ def test_morphology_null_uncertainties() -> None:
     assert agg["ep"][by_pgc[2]] is None
 
 
-@pytest.mark.parametrize(
-    ("catalogs", "expected"),
-    [
-        (None, list(layer2_import.DEFAULT_CATALOGS)),
-        (["morphology"], ["morphology"]),
-        (["objects", "redshift"], ["objects", "redshift"]),
-    ],
-)
-def test_layer2_import_catalogs(catalogs: list[str] | None, expected: list[str]) -> None:
-    task = layer2_import.Layer2ImportTask(structlog.get_logger(), catalogs=catalogs)
-    assert task.catalogs == expected
-    if catalogs is None:
-        assert "morphology" in task.catalogs
-        assert "geometry" in task.catalogs
-
-
-def test_unknown_catalog_raises() -> None:
-    with pytest.raises(ValueError):
-        layer2_import.Layer2ImportTask(structlog.get_logger(), catalogs=["objects", "nope"])
-
-
 def test_majority_type_name() -> None:
     tbl = table.QTable({"pgc": [1, 1, 1, 2], "type_name": ["G", "G", "*", "QSO"]})
     pgcs, type_names = layer2_common.majority_vote_by_pgc(tbl, "type_name")
@@ -342,7 +321,7 @@ def test_parse_since(value: datetime.datetime | str | None, expected: datetime.d
         assert got == expected
 
 
-def test_run_passes_params_to_selected_catalogs() -> None:
+def test_run_passes_params_to_catalog_tasks() -> None:
     since = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
     task = layer2_import.Layer2ImportTask(
         structlog.get_logger(),
@@ -350,26 +329,27 @@ def test_run_passes_params_to_selected_catalogs() -> None:
         dry_run=True,
         since=since,
         cleanup_orphans=False,
-        catalogs=["objects"],
     )
     task.pg_storage = mock.Mock()
     task.repository = mock.Mock()
     task.fieldapi_client = mock.Mock()
-    objects_cls = mock.Mock()
-    child = mock.Mock()
-    objects_cls.return_value = child
-    with mock.patch.dict(layer2_import.CATALOG_TASKS, {"objects": objects_cls}):
+    task_classes = {name: mock.Mock() for name in layer2_import.CATALOG_TASKS}
+    children = {name: mock.Mock() for name in layer2_import.CATALOG_TASKS}
+    for name, task_cls in task_classes.items():
+        task_cls.return_value = children[name]
+    with mock.patch.dict(layer2_import.CATALOG_TASKS, task_classes, clear=True):
         task.run()
-    objects_cls.assert_called_once_with(
-        logger=task.log,
-        batch_size=10,
-        dry_run=True,
-        silent=False,
-        since=since,
-        cleanup_orphans=False,
-    )
-    child.run.assert_called_once_with()
-    assert child.fieldapi_client is task.fieldapi_client
+    for name, task_cls in task_classes.items():
+        task_cls.assert_called_once_with(
+            logger=task.log,
+            batch_size=10,
+            dry_run=True,
+            silent=False,
+            since=since,
+            cleanup_orphans=False,
+        )
+        children[name].run.assert_called_once_with()
+        assert children[name].fieldapi_client is task.fieldapi_client
 
 
 def _velocity_inputs() -> tuple[table.QTable, table.QTable]:

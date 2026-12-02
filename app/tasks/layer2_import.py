@@ -1,5 +1,4 @@
 import datetime
-from collections.abc import Sequence
 from typing import final
 
 import structlog
@@ -23,15 +22,6 @@ CATALOG_TASKS = {
     "corrected_photometry": layer2_import_corrected_photometry.Layer2ImportCorrectedPhotometryTask,
 }
 
-DEFAULT_CATALOGS: tuple[str, ...] = (
-    "objects",
-    "redshift",
-    "morphology",
-    "geometry",
-    "photometry",
-    "corrected_photometry",
-)
-
 
 @final
 class Layer2ImportTask(layer2_common.Layer2CatalogImportTask):
@@ -43,7 +33,6 @@ class Layer2ImportTask(layer2_common.Layer2CatalogImportTask):
         silent: bool = False,
         since: datetime.datetime | str | None = None,
         cleanup_orphans: bool = True,
-        catalogs: Sequence[str] | None = None,
     ) -> None:
         super().__init__(
             logger,
@@ -53,21 +42,13 @@ class Layer2ImportTask(layer2_common.Layer2CatalogImportTask):
             since=since,
             cleanup_orphans=cleanup_orphans,
         )
-        if catalogs:
-            unknown = [c for c in catalogs if c not in CATALOG_TASKS]
-            if unknown:
-                raise ValueError(f"Unknown catalogs: {', '.join(unknown)}")
-            self.catalogs = list(catalogs)
-        else:
-            self.catalogs = list(DEFAULT_CATALOGS)
 
     @classmethod
     def name(cls) -> str:
         return "layer2-import"
 
     def run(self) -> None:
-        for catalog in self.catalogs:
-            task_cls = CATALOG_TASKS[catalog]
+        for task_cls in CATALOG_TASKS.values():
             task = task_cls(
                 logger=self.log,
                 batch_size=self.batch_size,
@@ -80,5 +61,3 @@ class Layer2ImportTask(layer2_common.Layer2CatalogImportTask):
             task.repository = self.repository
             task.fieldapi_client = self.fieldapi_client
             task.run()
-
-        self.log.info("Layer 2 import completed", catalogs=self.catalogs)

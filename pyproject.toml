@@ -48,7 +48,7 @@ fieldapi = [
     "dustmaps~=1.0.14",
 ]
 tasks = [
-    "prefect>=3.8.2,<3.10.0",
+    "prefect>=3.9.0,<3.10.0",
     "prefect-docker>=0.3.1",
 ]
 
