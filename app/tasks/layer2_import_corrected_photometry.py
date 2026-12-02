@@ -73,12 +73,7 @@ def correct_photometry(tbl: table.QTable) -> table.QTable:
 
     corrected = mag - a_ebv * ebv - ai_b * a_ebv / LANDOLT_B_A_EBV
     e_mag = _as_float(tbl["e_mag"])
-    keep &= (
-        (corrected > _MAG_MIN)
-        & (corrected < _MAG_MAX)
-        & (e_mag > _E_MAG_MIN)
-        & (e_mag < _E_MAG_MAX)
-    )
+    keep &= (corrected > _MAG_MIN) & (corrected < _MAG_MAX) & (e_mag > _E_MAG_MIN) & (e_mag < _E_MAG_MAX)
     if not np.any(keep):
         return table.QTable(_EMPTY)
 
