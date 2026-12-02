@@ -470,6 +470,69 @@ class Repository(postgres.TransactionalPGRepository):
             extra_joins=_TABLES_JOIN,
         )
 
+    def iter_corrected_photometry_batches(
+        self,
+        dt: datetime.datetime,
+        batch_size: int,
+    ) -> Iterator[tuple[int, table.QTable]]:
+        probed_pgcs = self._probe_changed_pgcs(dt, BULK_NEW_RECORDS_PGC_THRESHOLD + 1)
+        if not probed_pgcs:
+            return iter(())
+
+        bulk = len(probed_pgcs) > BULK_NEW_RECORDS_PGC_THRESHOLD
+        if bulk:
+            pgc_filter = sql.SQL("p.pgc IN (SELECT pgc FROM common.pgc_changes WHERE changed_at > %s)")
+            params: list[Any] = [dt]
+        else:
+            pgc_filter = sql.SQL("p.pgc = ANY(%s::int[])")
+            params = [probed_pgcs]
+        select_query = sql.SQL(
+            """
+            SELECT p.pgc, p.band, p.mag, p.e_mag, o.ebv, m.t, g.a25, g.b25, r.a_ebv
+            FROM layer2.photometry_total AS p
+            LEFT JOIN layer2.objects AS o ON o.pgc = p.pgc
+            LEFT JOIN layer2.morphology AS m ON m.pgc = p.pgc
+            LEFT JOIN layer2.geometry AS g ON g.pgc = p.pgc
+            JOIN photometry.calib_bands AS cb ON cb.id = p.band
+            JOIN photometry.bands AS b ON b.id = cb.band
+            LEFT JOIN photometry.reddening AS r
+              ON r.photsys = b.photsys
+             AND r.filter = b.name
+             AND r.r_v = '3.1'::photometry.r_v_type
+            WHERE {}
+            ORDER BY p.pgc
+            """
+        ).format(pgc_filter)
+
+        def _optional_floats(values: list[Any]) -> np.ndarray:
+            return np.fromiter((np.nan if value is None else float(value) for value in values), dtype=np.float64)
+
+        def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
+            bands, mags, e_mags, ebv, morph_t, a25, b25, a_ebv = cols
+            return table.QTable(
+                {
+                    "pgc": np.asarray(pgcs, dtype=np.int64),
+                    "band": np.asarray(bands, dtype=str),
+                    "mag": np.asarray(mags, dtype=np.float64),
+                    "e_mag": np.asarray(e_mags, dtype=np.float64),
+                    "ebv": _optional_floats(ebv),
+                    "t": _optional_floats(morph_t),
+                    "a25": _optional_floats(a25),
+                    "b25": _optional_floats(b25),
+                    "a_ebv": _optional_floats(a_ebv),
+                },
+                copy=False,
+            )
+
+        return self._iter_copy_pgc_batches(
+            select_query,
+            params,
+            ("int4", "text", "float4", "float4", "float4", "float4", "float4", "float4", "float4"),
+            _build,
+            batch_size,
+            bulk=bulk,
+        )
+
     def get_error_object_types(self) -> set[str]:
         rows = self._storage.query("SELECT type_name FROM nature.object_type WHERE objclass = 'err'")
         return {str(row["type_name"]) for row in rows}
@@ -842,7 +905,7 @@ class Repository(postgres.TransactionalPGRepository):
 
         probed_pgcs = self._probe_changed_pgcs(dt, BULK_NEW_RECORDS_PGC_THRESHOLD + 1)
         if not probed_pgcs:
-            return
+            return iter(())
 
         l1_schema, l1_name = layer1_table.split(".", maxsplit=1)
         l1_ident = sql.Identifier(l1_schema, l1_name)
@@ -876,6 +939,25 @@ class Repository(postgres.TransactionalPGRepository):
             ).format(sql.SQL(select_columns), l1_ident, sql.SQL(extra_joins))
             params = [probed_pgcs]
 
+        return self._iter_copy_pgc_batches(
+            select_query,
+            params,
+            copy_types,
+            build_table,
+            batch_size,
+            bulk=bulk,
+        )
+
+    def _iter_copy_pgc_batches(
+        self,
+        select_query: sql.Composable,
+        params: Sequence[Any],
+        copy_types: Sequence[str],
+        build_table: Callable[[list[int], Sequence[list[Any]]], table.QTable],
+        batch_size: int,
+        *,
+        bulk: bool,
+    ) -> Iterator[tuple[int, table.QTable]]:
         # COPY TO STDOUT preserves parallel query execution (unlike server-side cursors)
         # and streams on a dedicated read-only connection so save() can commit batches separately.
         copy_query = sql.SQL("COPY ({}) TO STDOUT (FORMAT BINARY)").format(select_query)

@@ -1,0 +1,91 @@
+import math
+
+import pytest
+from astropy import table
+
+from app.tasks import layer2_import_corrected_photometry
+
+
+def _row(
+    *,
+    mag: float = 15.0,
+    ebv: float | None = 0.1,
+    a_ebv: float | None = 3.303,
+    t: float | None = 5.0,
+    a25: float | None = 20.0,
+    b25: float | None = 10.0,
+    band: str = "g",
+) -> table.QTable:
+    return table.QTable(
+        {
+            "pgc": [1],
+            "band": [band],
+            "mag": [mag],
+            "e_mag": [0.05],
+            "ebv": [ebv],
+            "t": [t],
+            "a25": [a25],
+            "b25": [b25],
+            "a_ebv": [a_ebv],
+        }
+    )
+
+
+def test_bottinelli_missing_inputs() -> None:
+    assert layer2_import_corrected_photometry.bottinelli_ai(None, 20.0, 10.0) is None
+    assert layer2_import_corrected_photometry.bottinelli_ai(5.0, None, 10.0) is None
+    assert layer2_import_corrected_photometry.bottinelli_ai(5.0, 20.0, 0.0) is None
+
+
+def test_bottinelli_early_type_is_zero() -> None:
+    assert layer2_import_corrected_photometry.bottinelli_ai(-5.1, 20.0, 10.0) == 0.0
+
+
+def test_bottinelli_clamps_negative() -> None:
+    ai = layer2_import_corrected_photometry.bottinelli_ai(5.0, 5.0, 10.0)
+    assert ai == 0.0
+
+
+def test_bottinelli_edge_on_is_positive() -> None:
+    ai = layer2_import_corrected_photometry.bottinelli_ai(5.0, 20.0, 10.0)
+    assert ai is not None
+    assert ai > 0.0
+
+
+def test_correct_photometry_scales_internal_extinction() -> None:
+    ai_b = layer2_import_corrected_photometry.bottinelli_ai(5.0, 20.0, 10.0)
+    assert ai_b is not None
+    a_ebv = 1.813
+    ebv = 0.2
+    mag = 14.0
+    corrected = layer2_import_corrected_photometry.correct_photometry(
+        _row(mag=mag, ebv=ebv, a_ebv=a_ebv, t=5.0, a25=20.0, b25=10.0)
+    )
+    expected = mag - a_ebv * ebv - ai_b * a_ebv / layer2_import_corrected_photometry.LANDOLT_B_A_EBV
+    assert float(corrected["mag"][0]) == pytest.approx(expected)
+    assert float(corrected["e_mag"][0]) == pytest.approx(0.05)
+
+
+def test_correct_photometry_skips_missing_coefficient_and_keeps_galactic_only() -> None:
+    rows = table.QTable(
+        {
+            "pgc": [1, 1],
+            "band": ["B", "g"],
+            "mag": [16.0, 12.0],
+            "e_mag": [0.05, 0.05],
+            "ebv": [0.1, 0.2],
+            "t": [5.0, float("nan")],
+            "a25": [20.0, float("nan")],
+            "b25": [10.0, float("nan")],
+            "a_ebv": [float("nan"), 3.303],
+        }
+    )
+    corrected = layer2_import_corrected_photometry.correct_photometry(rows)
+    assert list(corrected["band"]) == ["g"]
+    assert float(corrected["mag"][0]) == pytest.approx(12.0 - 3.303 * 0.2)
+
+
+def test_correct_photometry_empty() -> None:
+    corrected = layer2_import_corrected_photometry.correct_photometry(table.QTable())
+    assert len(corrected) == 0
+    assert math.isfinite(layer2_import_corrected_photometry.LANDOLT_B_A_EBV)

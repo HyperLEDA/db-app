@@ -100,6 +100,7 @@ class Catalogs:
     geometry: GeometryCatalog | None = None
     notes: NotesCatalog | None = None
     photometry_total: PhotometryTotalCatalog | None = None
+    photometry_total_corrected: PhotometryTotalCatalog | None = None
     velocity: dict[str, Velocity] | None = None
 
 

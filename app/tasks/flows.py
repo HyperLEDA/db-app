@@ -31,6 +31,7 @@ LAYER2_TASK_NAMES: tuple[str, ...] = (
     "layer2-import-geometry",
     "layer2-import-objects",
     "layer2-import-photometry",
+    "layer2-import-corrected-photometry",
     "layer2-orphan-cleanup",
     "refresh-table-stats",
 )
@@ -51,7 +52,8 @@ CLEANUP_ORPHANS_DESCRIPTION = (
     "Useful if any records were deleted or changed PGC numbers since the last update."
 )
 CATALOGS_DESCRIPTION = (
-    "Catalogs to import: objects, redshift, morphology, geometry, photometry. If not set, imports all."
+    "Catalogs to import: objects, redshift, morphology, geometry, photometry, corrected_photometry. "
+    "If not set, imports all."
 )
 WRITE_ORPHANS_DESCRIPTION = (
     "If true, remove orphaned PGC objects from layer 2 tables. If false, only report how many orphans would be removed."
@@ -177,7 +179,10 @@ def run_task(
 @flow(
     log_prints=False,
     name="Layer 2 import (all catalogs)",
-    description="Aggregates objects, redshift, morphology, geometry, and photometry from layer 1 into layer 2.",
+    description=(
+        "Aggregates objects, redshift, morphology, geometry, and photometry from layer 1 into layer 2, "
+        "then corrects photometry for Galactic and internal extinction."
+    ),
 )
 def layer2_import(params: Layer2ImportParams = DEFAULT_LAYER2_IMPORT_PARAMS) -> None:
     run_task(
@@ -251,6 +256,23 @@ def layer2_import_photometry(
 ) -> None:
     run_task(
         "layer2-import-photometry",
+        batch_size=params.batch_size,
+        dry_run=params.dry_run,
+        since=params.since,
+        cleanup_orphans=params.cleanup_orphans,
+    )
+
+
+@flow(
+    log_prints=False,
+    name="Layer 2 import — corrected photometry",
+    description="Corrects layer 2 total magnitudes for Galactic extinction and Bottinelli internal extinction.",
+)
+def layer2_import_corrected_photometry(
+    params: Layer2CatalogTaskParams = DEFAULT_LAYER2_CATALOG_TASK_PARAMS,
+) -> None:
+    run_task(
+        "layer2-import-corrected-photometry",
         batch_size=params.batch_size,
         dry_run=params.dry_run,
         since=params.since,
@@ -364,6 +386,7 @@ FLOWS_BY_NAME: dict[str, Flow] = {
     "layer2-import-geometry": layer2_import_geometry,
     "layer2-import-objects": layer2_import_objects,
     "layer2-import-photometry": layer2_import_photometry,
+    "layer2-import-corrected-photometry": layer2_import_corrected_photometry,
     "layer2-orphan-cleanup": layer2_orphan_cleanup,
     "refresh-table-stats": refresh_table_stats,
     "crossmatch": crossmatch,
