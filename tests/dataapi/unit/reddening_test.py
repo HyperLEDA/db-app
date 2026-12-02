@@ -90,10 +90,8 @@ def test_calculate_reddening_unknown_photys() -> None:
         )
 
 
-def test_build_response_returns_observed_and_corrected_photometry(
-    reddening_service: reddening.Reddening,
-) -> None:
-    responder = StructuredResponder(reddening_service)
+def test_build_response_returns_observed_and_corrected_photometry() -> None:
+    responder = StructuredResponder()
     objects = [
         model.Layer2Object(
             pgc=5001,
@@ -133,6 +131,19 @@ def test_build_response_returns_observed_and_corrected_photometry(
                         ),
                     ]
                 ),
+                photometry_total_corrected=model.PhotometryTotalCatalog(
+                    measurements=[
+                        model.PhotometryTotalMeasurement(
+                            band="g",
+                            magsys="AB",
+                            wavelength=4702.5,
+                            mag=13.0 - 3.237 * 0.03,
+                            e_mag=0.1,
+                            photsys="SDSS",
+                            filter="g",
+                        ),
+                    ]
+                ),
             ),
         )
     ]
@@ -151,10 +162,8 @@ def test_build_response_returns_observed_and_corrected_photometry(
     assert catalogs.photometry_total_corrected[0].mag == pytest.approx(13.0 - 3.237 * 0.03)
 
 
-def test_build_response_without_ebv_has_no_corrected_photometry(
-    reddening_service: reddening.Reddening,
-) -> None:
-    responder = StructuredResponder(reddening_service)
+def test_build_response_without_corrected_photometry() -> None:
+    responder = StructuredResponder()
     objects = [
         model.Layer2Object(
             pgc=5001,

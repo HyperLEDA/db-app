@@ -62,7 +62,6 @@ def manager() -> tuple[mock.Mock, parameterized_query.ParameterizedQueryManager]
     return repo, parameterized_query.ParameterizedQueryManager(
         repo=repo,
         enabled_catalogs=DEFAULT,
-        reddening_service=mock.Mock(),
     )
 
 

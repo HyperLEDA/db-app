@@ -11,6 +11,7 @@ RAW_CATALOGS = [
     layer2.Catalog.MORPHOLOGY,
     layer2.Catalog.GEOMETRY,
     layer2.Catalog.PHOTOMETRY__TOTAL,
+    layer2.Catalog.CORRECTED_PHOTOMETRY,
 ]
 
 

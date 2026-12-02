@@ -50,9 +50,7 @@ class Actions(interface.Actions):
     ) -> None:
         self.repo = repo
         self.reddening = reddening.Reddening(repo, fieldapi_client)
-        self.parameterized_query_manager = parameterized_query.ParameterizedQueryManager(
-            repo, ENABLED_CATALOGS, self.reddening
-        )
+        self.parameterized_query_manager = parameterized_query.ParameterizedQueryManager(repo, ENABLED_CATALOGS)
 
     def query_simple(self, query: spec.QuerySimpleRequest) -> spec.QuerySimpleResponse:
         return self.parameterized_query_manager.query_simple(query)

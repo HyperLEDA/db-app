@@ -1,5 +1,6 @@
 from app.catalogs.layer2 import (
     additional_designations,
+    corrected_photometry,
     geometry,
     interface,
     morphology,
@@ -19,6 +20,7 @@ _CATALOG_OBJECT_TYPES: dict[interface.Catalog, type[interface.CatalogObject]] = 
     interface.Catalog.OBJECTS: objects.ObjectsCatalogObject,
     interface.Catalog.NOTE: note.NoteCatalogObject,
     interface.Catalog.PHOTOMETRY__TOTAL: photometry_total.PhotometryTotalCatalogObject,
+    interface.Catalog.CORRECTED_PHOTOMETRY: corrected_photometry.CorrectedPhotometryCatalogObject,
 }
 
 

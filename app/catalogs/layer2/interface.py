@@ -13,6 +13,7 @@ class Catalog(enum.Enum):
     GEOMETRY = "geometry"
     OBJECTS = "objects"
     PHOTOMETRY__TOTAL = "photometry_total"
+    CORRECTED_PHOTOMETRY = "corrected_photometry"
     NOTE = "note"
 
 

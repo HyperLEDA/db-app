@@ -6,6 +6,7 @@ import structlog
 
 from app.tasks import (
     layer2_common,
+    layer2_import_corrected_photometry,
     layer2_import_geometry,
     layer2_import_morphology,
     layer2_import_objects,
@@ -19,9 +20,17 @@ CATALOG_TASKS = {
     "morphology": layer2_import_morphology.Layer2ImportMorphologyTask,
     "geometry": layer2_import_geometry.Layer2ImportGeometryTask,
     "photometry": layer2_import_photometry.Layer2ImportPhotometryTask,
+    "corrected_photometry": layer2_import_corrected_photometry.Layer2ImportCorrectedPhotometryTask,
 }
 
-DEFAULT_CATALOGS: tuple[str, ...] = ("objects", "redshift", "morphology", "geometry", "photometry")
+DEFAULT_CATALOGS: tuple[str, ...] = (
+    "objects",
+    "redshift",
+    "morphology",
+    "geometry",
+    "photometry",
+    "corrected_photometry",
+)
 
 
 @final

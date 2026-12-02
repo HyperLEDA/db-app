@@ -4,7 +4,6 @@ from astropy import units as u
 
 from app.catalogs import layer2
 from app.dataapi import model
-from app.dataapi.domain import reddening
 from app.dataapi.responders import interface
 from app.lib import astronomy
 from app.specs import dataapi as spec
@@ -110,50 +109,6 @@ def _velocities_from_stored(
 
 
 class StructuredResponder(interface.ObjectResponder):
-    def __init__(self, reddening_service: reddening.Reddening) -> None:
-        self.reddening_service = reddening_service
-
-    def _fetch_corrected_photometry(
-        self,
-        objects: list[model.Layer2Object],
-    ) -> dict[int, list[spec.PhotometryTotalMeasurement]]:
-        correction_work: list[tuple[int, float, list[model.PhotometryTotalMeasurement]]] = []
-        photsys_values: set[str] = set()
-        for obj in objects:
-            if obj.catalogs.photometry_total is None or obj.catalogs.objects is None:
-                continue
-            ebv = obj.catalogs.objects.ebv
-            if ebv is None:
-                continue
-            measurements = obj.catalogs.photometry_total.measurements
-            correction_work.append((obj.pgc, ebv, measurements))
-            photsys_values.update(measurement.photsys for measurement in measurements)
-
-        if not correction_work:
-            return {}
-
-        a_ebv_by_photsys = {photsys: self.reddening_service.a_ebv_by_filter(photsys) for photsys in photsys_values}
-
-        corrected_by_pgc: dict[int, list[spec.PhotometryTotalMeasurement]] = {}
-        for pgc, ebv, measurements in correction_work:
-            corrected: list[spec.PhotometryTotalMeasurement] = []
-            for measurement in measurements:
-                a_ebv = a_ebv_by_photsys.get(measurement.photsys, {}).get(measurement.filter)
-                if a_ebv is None:
-                    continue
-                corrected.append(
-                    spec.PhotometryTotalMeasurement(
-                        band=measurement.band,
-                        magsys=measurement.magsys,
-                        wavelength=measurement.wavelength,
-                        mag=measurement.mag - a_ebv * ebv,
-                        e_mag=measurement.e_mag,
-                    )
-                )
-            if corrected:
-                corrected_by_pgc[pgc] = corrected
-        return corrected_by_pgc
-
     @override
     def build_response_from_catalog(self, objects: list[layer2.Layer2Object]) -> Any:
         catalog_schema = DATA_SCHEMA
@@ -197,10 +152,10 @@ class StructuredResponder(interface.ObjectResponder):
 
         return spec.QuerySimpleResponse(objects=pgc_objects, schema=catalog_schema)
 
-    def build_response(self, objects: list[model.Layer2Object]) -> Any:
+    @staticmethod
+    def build_response(objects: list[model.Layer2Object]) -> Any:
         catalog_schema = DATA_SCHEMA
         pgc_objects: list[spec.PGCObject] = []
-        corrected_photometry_by_pgc = self._fetch_corrected_photometry(objects)
 
         for obj in objects:
             catalogs = spec.Catalogs()
@@ -259,8 +214,11 @@ class StructuredResponder(interface.ObjectResponder):
                     for measurement in obj.catalogs.photometry_total.measurements
                 ]
 
-            if corrected_photometry := corrected_photometry_by_pgc.get(obj.pgc):
-                catalogs.photometry_total_corrected = corrected_photometry
+            if obj.catalogs.photometry_total_corrected is not None:
+                catalogs.photometry_total_corrected = [
+                    _photometry_total_measurement(measurement)
+                    for measurement in obj.catalogs.photometry_total_corrected.measurements
+                ]
 
             if obj.catalogs.velocity:
                 catalogs.velocity = _velocities_from_stored(obj.catalogs.velocity, catalog_schema)

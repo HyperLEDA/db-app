@@ -8,7 +8,13 @@ import structlog
 from app import tasks
 from app.catalogs import layer1, layer2
 from app.lib.storage import postgres
-from app.tasks import layer2_common, layer2_import, layer2_import_photometry, repository
+from app.tasks import (
+    layer2_common,
+    layer2_import,
+    layer2_import_corrected_photometry,
+    layer2_import_photometry,
+    repository,
+)
 from tests.lib import layer_seed
 from tests.lib.postgres import PostgresTestStorage
 
@@ -249,6 +255,69 @@ def test_import_photometry_saves_averaged_bands(
     assert float(by_band["V"]["mag"]) == pytest.approx(13.0)
     assert float(by_band["B"]["mag"]) == pytest.approx(15.0)
     assert float(by_band["B"]["e_mag"]) == pytest.approx(layer2_import_photometry.DEFAULT_E_MAG)
+
+
+def test_import_corrected_photometry_applies_galactic_and_internal(
+    storage: postgres.PgStorage,
+    pg_storage: PostgresTestStorage,
+) -> None:
+    _ = _get_table(storage, "test_corrected_photometry")
+    layer_seed.register_records(storage, "test_corrected_photometry", ["c8810", "c8811"])
+    layer_seed.register_pgcs(storage, [8810, 8811, 8812])
+    layer_seed.upsert_pgc(storage, {"c8810": 8810, "c8811": 8811})
+    layer_seed.save_structured_data(
+        storage,
+        layer1.PhotometryTotalCatalogObject.layer1_table(),
+        ["band", "mag", "e_mag", "method"],
+        ["c8810", "c8811"],
+        [["g", 15.0, 0.05, "psf"], ["g", 12.0, 0.2, "psf"]],
+        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
+    )
+    storage.exec(
+        "INSERT INTO layer2.objects (pgc, name, ebv) VALUES (%s, %s, %s), (%s, %s, %s)",
+        params=[8810, "full", 0.1, 8811, "galactic", 0.2],
+    )
+    storage.exec("INSERT INTO layer2.morphology (pgc, t) VALUES (%s, %s)", params=[8810, 5.0])
+    storage.exec(
+        "INSERT INTO layer2.geometry (pgc, a25, b25, pa25) VALUES (%s, %s, %s, %s)",
+        params=[8810, 20.0, 10.0, 0.0],
+    )
+    storage.exec(
+        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES "
+        "(%s, %s, %s, %s), (%s, %s, %s, %s), (%s, %s, %s, %s)",
+        params=[8810, "g", 15.0, 0.05, 8810, "B", 16.0, 0.05, 8811, "g", 12.0, 0.2],
+    )
+    storage.exec(
+        "INSERT INTO layer2.corrected_photometry (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
+        params=[8812, "g", 10.0, 0.1],
+    )
+    storage.exec("INSERT INTO common.pgc_changes (pgc) VALUES (%s), (%s)", params=[8810, 8811])
+
+    task = layer2_import_corrected_photometry.Layer2ImportCorrectedPhotometryTask(structlog.get_logger(), silent=True)
+    task.prepare(tasks.Config(storage=pg_storage.config))
+    try:
+        task.run()
+    finally:
+        task.cleanup()
+
+    rows = storage.query(
+        "SELECT pgc, band, mag, e_mag FROM layer2.corrected_photometry "
+        "WHERE pgc IN (8810, 8811, 8812) ORDER BY pgc, band"
+    )
+    by_key = {(int(row["pgc"]), str(row["band"])): row for row in rows}
+    assert set(by_key) == {(8810, "g"), (8811, "g")}
+    a_ebv = float(
+        storage.query_one(
+            "SELECT a_ebv FROM photometry.reddening WHERE photsys = 'SDSS' AND filter = 'g' AND r_v = '3.1'"
+        )["a_ebv"]
+    )
+    ai_b = layer2_import_corrected_photometry.bottinelli_ai(5.0, 20.0, 10.0)
+    assert ai_b is not None
+    assert float(by_key[8810, "g"]["mag"]) == pytest.approx(
+        15.0 - a_ebv * 0.1 - ai_b * a_ebv / layer2_import_corrected_photometry.LANDOLT_B_A_EBV
+    )
+    assert float(by_key[8810, "g"]["e_mag"]) == pytest.approx(0.05)
+    assert float(by_key[8811, "g"]["mag"]) == pytest.approx(12.0 - a_ebv * 0.2)
 
 
 def test_import_all_catalogs_streams_records(
