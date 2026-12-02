@@ -51,10 +51,6 @@ CLEANUP_ORPHANS_DESCRIPTION = (
     "Remove PGC objects that were left without corresponding records. "
     "Useful if any records were deleted or changed PGC numbers since the last update."
 )
-CATALOGS_DESCRIPTION = (
-    "Catalogs to import: objects, redshift, morphology, geometry, photometry, corrected_photometry. "
-    "If not set, imports all."
-)
 WRITE_ORPHANS_DESCRIPTION = (
     "If true, remove orphaned PGC objects from layer 2 tables. If false, only report how many orphans would be removed."
 )
@@ -67,16 +63,11 @@ class Layer2CatalogTaskParams(BaseModel):
     cleanup_orphans: bool = Field(default=True, description=CLEANUP_ORPHANS_DESCRIPTION)
 
 
-class Layer2ImportParams(Layer2CatalogTaskParams):
-    catalogs: list[str] | None = Field(default=None, description=CATALOGS_DESCRIPTION)
-
-
 class Layer2OrphanCleanupParams(BaseModel):
     write: bool = Field(default=False, description=WRITE_ORPHANS_DESCRIPTION)
 
 
 DEFAULT_LAYER2_CATALOG_TASK_PARAMS = Layer2CatalogTaskParams()
-DEFAULT_LAYER2_IMPORT_PARAMS = Layer2ImportParams()
 DEFAULT_LAYER2_ORPHAN_CLEANUP_PARAMS = Layer2OrphanCleanupParams()
 
 
@@ -149,7 +140,6 @@ def run_task(
     dry_run: bool = False,
     since: datetime.datetime | None = None,
     cleanup_orphans: bool = True,
-    catalogs: Sequence[str] | None = None,
 ) -> None:
     log = _flow_logger()
     params: dict[str, Any] = {
@@ -160,8 +150,6 @@ def run_task(
     }
     if since is not None:
         params["since"] = since
-    if catalogs is not None:
-        params["catalogs"] = list(catalogs)
     task = tasks.get_task(task_name, log, params)
     attributes: dict[str, Any] = {
         "task.name": task_name,
@@ -171,28 +159,7 @@ def run_task(
     }
     if since is not None:
         attributes["task.since"] = since.isoformat()
-    if catalogs is not None:
-        attributes["task.catalogs"] = ",".join(catalogs)
     _execute_task(task, task_name, attributes)
-
-
-@flow(
-    log_prints=False,
-    name="Layer 2 import (all catalogs)",
-    description=(
-        "Aggregates objects, redshift, morphology, geometry, and photometry from layer 1 into layer 2, "
-        "then corrects photometry for Galactic and internal extinction."
-    ),
-)
-def layer2_import(params: Layer2ImportParams = DEFAULT_LAYER2_IMPORT_PARAMS) -> None:
-    run_task(
-        "layer2-import",
-        batch_size=params.batch_size,
-        dry_run=params.dry_run,
-        since=params.since,
-        cleanup_orphans=params.cleanup_orphans,
-        catalogs=params.catalogs,
-    )
 
 
 @flow(
@@ -288,6 +255,24 @@ def layer2_import_corrected_photometry(
 def layer2_import_objects(params: Layer2CatalogTaskParams = DEFAULT_LAYER2_CATALOG_TASK_PARAMS) -> None:
     run_task(
         "layer2-import-objects",
+        batch_size=params.batch_size,
+        dry_run=params.dry_run,
+        since=params.since,
+        cleanup_orphans=params.cleanup_orphans,
+    )
+
+
+@flow(
+    log_prints=False,
+    name="Layer 2 import (all catalogs)",
+    description=(
+        "Aggregates objects, redshift, morphology, geometry, and photometry from layer 1 into layer 2, "
+        "then corrects photometry for Galactic and internal extinction."
+    ),
+)
+def layer2_import(params: Layer2CatalogTaskParams = DEFAULT_LAYER2_CATALOG_TASK_PARAMS) -> None:
+    run_task(
+        "layer2-import",
         batch_size=params.batch_size,
         dry_run=params.dry_run,
         since=params.since,

@@ -89,3 +89,22 @@ def test_correct_photometry_empty() -> None:
     corrected = layer2_import_corrected_photometry.correct_photometry(table.QTable())
     assert len(corrected) == 0
     assert math.isfinite(layer2_import_corrected_photometry.LANDOLT_B_A_EBV)
+
+
+def test_correct_photometry_skips_unphysical_corrected_mag() -> None:
+    rows = table.QTable(
+        {
+            "pgc": [6892005, 6892005],
+            "band": ["u", "z"],
+            "mag": [22.770195, 17.013554],
+            "e_mag": [0.29123423, 0.01606007],
+            "ebv": [15.513574, 15.513574],
+            "t": [float("nan"), float("nan")],
+            "a25": [float("nan"), float("nan")],
+            "b25": [float("nan"), float("nan")],
+            "a_ebv": [4.239, 1.263],
+        }
+    )
+    corrected = layer2_import_corrected_photometry.correct_photometry(rows)
+    assert list(corrected["band"]) == ["z"]
+    assert float(corrected["mag"][0]) == pytest.approx(17.013554 - 1.263 * 15.513574)
