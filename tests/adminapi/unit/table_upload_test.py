@@ -157,6 +157,8 @@ def test_create_table(
         ("1982euse.book.....L", True),
         ("1975ApJS...45..113M", True),
         ("2011A&A...534A..31G", True),
+        ("2026RAA....26i5018N", True),
+        ("2004PhRvL..93o0801M", True),
         ("2011A&A.....31G", False),
         ("some_custom_code", False),
     ],
