@@ -101,7 +101,7 @@ class Layer2ImportPhotometryTask(layer2_common.Layer2CatalogImportTask):
         return "layer2-import-photometry"
 
     def run(self) -> None:
-        last_update_dt = self.start_run(layer2.Catalog.PHOTOMETRY__TOTAL)
+        last_update_dt = self.start_run(layer2.Catalog.PHOTOMETRY)
 
         self.log.info(
             "Starting Layer 2 photometry import",
@@ -121,7 +121,7 @@ class Layer2ImportPhotometryTask(layer2_common.Layer2CatalogImportTask):
                 objects_to_save += saved
                 if not self.dry_run:
                     pgcs = np.unique(np.asarray(tbl["pgc"], dtype=np.int64)).tolist()
-                    self.repository.save("layer2.photometry_total", agg, delete_pgcs=pgcs)
+                    self.repository.save("layer2.photometry", agg, delete_pgcs=pgcs)
                 span.set_attribute("batch.objects_saved", saved)
                 span.set_attribute("batch.total_processed", objects_to_save)
             self.log.info(
@@ -131,7 +131,7 @@ class Layer2ImportPhotometryTask(layer2_common.Layer2CatalogImportTask):
                 total_processed=objects_to_save,
             )
 
-        orphans_to_delete = self.finalize_catalog(layer2.Catalog.PHOTOMETRY__TOTAL)
+        orphans_to_delete = self.finalize_catalog(layer2.Catalog.PHOTOMETRY)
         self.log.info("Layer 2 photometry import completed", last_update=last_update_dt.ctime())
 
         if not self.silent:

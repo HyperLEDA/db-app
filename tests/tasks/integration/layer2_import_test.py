@@ -192,7 +192,7 @@ def test_watermark_dry_run_and_late_change_log(
         layer2_import_task.run()
     expected = (run_start - layer2_common.WATERMARK_SAFETY_MARGIN).replace(tzinfo=None)
     for catalog in layer2_import.CATALOG_TASKS:
-        layer2_catalog = layer2.Catalog.PHOTOMETRY__TOTAL if catalog == "photometry" else layer2.Catalog(catalog)
+        layer2_catalog = layer2.Catalog(catalog)
         assert repo.get_last_update_time(layer2_catalog) == expected
 
     watermark = repo.get_last_update_time(layer2.Catalog.OBJECTS)
@@ -227,7 +227,7 @@ def test_import_photometry_saves_averaged_bands(
     layer_seed.register_pgcs(storage, [8801])
     layer_seed.upsert_pgc(storage, {"phot1": 8801})
     storage.exec(
-        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
+        "INSERT INTO layer2.photometry (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
         params=[8801, "R", 9.0, 0.1],
     )
     layer_seed.save_structured_data(
@@ -247,7 +247,7 @@ def test_import_photometry_saves_averaged_bands(
         task.cleanup()
 
     rows = storage.query(
-        "SELECT band, mag, e_mag FROM layer2.photometry_total WHERE pgc = %s",
+        "SELECT band, mag, e_mag FROM layer2.photometry WHERE pgc = %s",
         params=[8801],
     )
     by_band = {str(row["band"]): row for row in rows}
@@ -283,7 +283,7 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
         params=[8810, 20.0, 10.0, 0.0],
     )
     storage.exec(
-        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES "
+        "INSERT INTO layer2.photometry (pgc, band, mag, e_mag) VALUES "
         "(%s, %s, %s, %s), (%s, %s, %s, %s), (%s, %s, %s, %s)",
         params=[8810, "g", 15.0, 0.05, 8810, "B", 16.0, 0.05, 8811, "g", 12.0, 0.2],
     )
@@ -389,7 +389,5 @@ def test_import_all_catalogs_streams_records(
     assert [int(r["pgc"]) for r in geom_rows] == [9101, 9102]
     assert float(geom_rows[0]["a25"]) == pytest.approx(30.0)
     assert float(geom_rows[1]["a_re"]) == pytest.approx(12.0)
-    phot_rows = storage.query(
-        "SELECT pgc, band, mag FROM layer2.photometry_total WHERE pgc IN (9101, 9102) ORDER BY pgc"
-    )
+    phot_rows = storage.query("SELECT pgc, band, mag FROM layer2.photometry WHERE pgc IN (9101, 9102) ORDER BY pgc")
     assert [(int(r["pgc"]), str(r["band"])) for r in phot_rows] == [(9101, "V"), (9102, "B")]

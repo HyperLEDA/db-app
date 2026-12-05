@@ -8,11 +8,11 @@ from app.catalogs.layer1 import Catalog as Layer1Catalog
 class Catalog(enum.Enum):
     ADDITIONAL_DESIGNATIONS = "additional_designations"
     REDSHIFT = "redshift"
-    VELOCITY = "velocity"
+    CORRECTED_CZ = "corrected_cz"
     MORPHOLOGY = "morphology"
     GEOMETRY = "geometry"
     OBJECTS = "objects"
-    PHOTOMETRY__TOTAL = "photometry_total"
+    PHOTOMETRY = "photometry"
     CORRECTED_PHOTOMETRY = "corrected_photometry"
     NOTE = "note"
 

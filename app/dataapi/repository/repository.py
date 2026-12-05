@@ -24,8 +24,8 @@ _ONE_TO_MANY_CATALOGS = frozenset(
     {
         layer2.Catalog.ADDITIONAL_DESIGNATIONS,
         layer2.Catalog.NOTE,
-        layer2.Catalog.PHOTOMETRY__TOTAL,
-        layer2.Catalog.VELOCITY,
+        layer2.Catalog.PHOTOMETRY,
+        layer2.Catalog.CORRECTED_CZ,
     }
 )
 
@@ -273,7 +273,7 @@ class Repository(postgres.TransactionalPGRepository):
             None
         )
         notes_task: concurrency.TaskResult[dict[int, model.NotesCatalog]] | None = None
-        photometry_total_task: concurrency.TaskResult[dict[int, model.PhotometryTotalCatalog]] | None = None
+        photometry_task: concurrency.TaskResult[dict[int, model.PhotometryTotalCatalog]] | None = None
         corrected_photometry_task: concurrency.TaskResult[dict[int, model.PhotometryTotalCatalog]] | None = None
 
         if one_to_one:
@@ -282,12 +282,12 @@ class Repository(postgres.TransactionalPGRepository):
             additional_designations_task = errgr.run(self._query_additional_designations, pgcs)
         if layer2.Catalog.NOTE in one_to_many:
             notes_task = errgr.run(self._query_notes, pgcs)
-        if layer2.Catalog.PHOTOMETRY__TOTAL in one_to_many:
-            photometry_total_task = errgr.run(self._query_band_photometry, "photometry_total", pgcs)
+        if layer2.Catalog.PHOTOMETRY in one_to_many:
+            photometry_task = errgr.run(self._query_band_photometry, "photometry", pgcs)
             corrected_photometry_task = errgr.run(self._query_band_photometry, "corrected_photometry", pgcs)
-        velocity_task: concurrency.TaskResult[dict[int, dict[str, model.Velocity]]] | None = None
-        if layer2.Catalog.VELOCITY in one_to_many:
-            velocity_task = errgr.run(self._query_velocity, pgcs)
+        corrected_cz_task: concurrency.TaskResult[dict[int, dict[str, model.Velocity]]] | None = None
+        if layer2.Catalog.CORRECTED_CZ in one_to_many:
+            corrected_cz_task = errgr.run(self._query_corrected_cz, pgcs)
 
         errgr.wait()
 
@@ -296,9 +296,9 @@ class Repository(postgres.TransactionalPGRepository):
             additional_designations_task.result() if additional_designations_task is not None else {}
         )
         notes_map = notes_task.result() if notes_task is not None else {}
-        photometry_total_map = photometry_total_task.result() if photometry_total_task is not None else {}
+        photometry_map = photometry_task.result() if photometry_task is not None else {}
         corrected_photometry_map = corrected_photometry_task.result() if corrected_photometry_task is not None else {}
-        velocity_map = velocity_task.result() if velocity_task is not None else {}
+        corrected_cz_map = corrected_cz_task.result() if corrected_cz_task is not None else {}
 
         return [
             _layer2_object_from_maps(
@@ -310,9 +310,9 @@ class Repository(postgres.TransactionalPGRepository):
                 one_to_one_maps.morphology,
                 one_to_one_maps.geometry,
                 notes_map,
-                photometry_total_map,
+                photometry_map,
                 corrected_photometry_map,
-                velocity_map,
+                corrected_cz_map,
             )
             for pgc in pgcs
         ]
@@ -379,11 +379,11 @@ class Repository(postgres.TransactionalPGRepository):
             result.setdefault(pgc, []).append(note)
         return {pgc: model.NotesCatalog(notes=notes) for pgc, notes in result.items()}
 
-    def _query_velocity(self, pgcs: list[int]) -> dict[int, dict[str, model.Velocity]]:
+    def _query_corrected_cz(self, pgcs: list[int]) -> dict[int, dict[str, model.Velocity]]:
         if not pgcs:
             return {}
         rows = self._storage.query(
-            "SELECT pgc, apex, v, e_v FROM layer2.velocity WHERE pgc = ANY(%s) ORDER BY pgc, apex",
+            "SELECT pgc, apex, v, e_v FROM layer2.corrected_cz WHERE pgc = ANY(%s) ORDER BY pgc, apex",
             params=[pgcs],
         )
         result: dict[int, dict[str, model.Velocity]] = {}
@@ -393,7 +393,7 @@ class Repository(postgres.TransactionalPGRepository):
         return result
 
     def _query_band_photometry(self, relation: str, pgcs: list[int]) -> dict[int, model.PhotometryTotalCatalog]:
-        if relation not in {"photometry_total", "corrected_photometry"}:
+        if relation not in {"photometry", "corrected_photometry"}:
             raise ValueError(f"Unknown photometry relation: {relation}")
         if not pgcs:
             return {}
@@ -529,9 +529,9 @@ def _layer2_object_from_maps(
     morphology_map: dict[int, model.MorphologyCatalog],
     geometry_map: dict[int, model.GeometryCatalog],
     notes_map: dict[int, model.NotesCatalog],
-    photometry_total_map: dict[int, model.PhotometryTotalCatalog],
+    photometry_map: dict[int, model.PhotometryTotalCatalog],
     corrected_photometry_map: dict[int, model.PhotometryTotalCatalog],
-    velocity_map: dict[int, dict[str, model.Velocity]],
+    corrected_cz_map: dict[int, dict[str, model.Velocity]],
 ) -> model.Layer2Object:
     additional_designations = (
         additional_designations_map.get(pgc) if layer2.Catalog.ADDITIONAL_DESIGNATIONS in raw_catalogs else None
@@ -541,11 +541,9 @@ def _layer2_object_from_maps(
     morphology = morphology_map.get(pgc) if layer2.Catalog.MORPHOLOGY in raw_catalogs else None
     geometry = geometry_map.get(pgc) if layer2.Catalog.GEOMETRY in raw_catalogs else None
     notes = notes_map.get(pgc) if layer2.Catalog.NOTE in raw_catalogs else None
-    photometry_total = photometry_total_map.get(pgc) if layer2.Catalog.PHOTOMETRY__TOTAL in raw_catalogs else None
-    photometry_total_corrected = (
-        corrected_photometry_map.get(pgc) if layer2.Catalog.PHOTOMETRY__TOTAL in raw_catalogs else None
-    )
-    velocity = velocity_map.get(pgc) if layer2.Catalog.VELOCITY in raw_catalogs else None
+    photometry = photometry_map.get(pgc) if layer2.Catalog.PHOTOMETRY in raw_catalogs else None
+    corrected_photometry = corrected_photometry_map.get(pgc) if layer2.Catalog.PHOTOMETRY in raw_catalogs else None
+    corrected_cz = corrected_cz_map.get(pgc) if layer2.Catalog.CORRECTED_CZ in raw_catalogs else None
 
     return model.Layer2Object(
         pgc=pgc,
@@ -556,9 +554,9 @@ def _layer2_object_from_maps(
             morphology=morphology,
             geometry=geometry,
             notes=notes,
-            photometry_total=photometry_total,
-            photometry_total_corrected=photometry_total_corrected,
-            velocity=velocity,
+            photometry=photometry,
+            corrected_photometry=corrected_photometry,
+            corrected_cz=corrected_cz,
         ),
     )
 

@@ -5,16 +5,16 @@ from app.catalogs.layer2 import interface
 
 
 @final
-class PhotometryTotalCatalogObject(interface.CatalogObject):
+class PhotometryCatalogObject(interface.CatalogObject):
     @classmethod
     @override
     def catalog(cls) -> interface.Catalog:
-        return interface.Catalog.PHOTOMETRY__TOTAL
+        return interface.Catalog.PHOTOMETRY
 
     @classmethod
     @override
     def table(cls) -> str:
-        return "layer2.photometry_total"
+        return "layer2.photometry"
 
     @classmethod
     @override

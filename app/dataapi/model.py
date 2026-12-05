@@ -99,9 +99,9 @@ class Catalogs:
     morphology: MorphologyCatalog | None = None
     geometry: GeometryCatalog | None = None
     notes: NotesCatalog | None = None
-    photometry_total: PhotometryTotalCatalog | None = None
-    photometry_total_corrected: PhotometryTotalCatalog | None = None
-    velocity: dict[str, Velocity] | None = None
+    photometry: PhotometryTotalCatalog | None = None
+    corrected_photometry: PhotometryTotalCatalog | None = None
+    corrected_cz: dict[str, Velocity] | None = None
 
 
 @dataclass

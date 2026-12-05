@@ -155,14 +155,14 @@ class Catalogs(pydantic.BaseModel):
     designation: Designation | None = None
     additional_designations: list[AdditionalDesignation] | None = None
     coordinates: Coordinates | None = None
-    velocity: dict[str, AbsoluteVelocity] | None = None
+    corrected_cz: dict[str, AbsoluteVelocity] | None = None
     redshift: Redshift | None = None
     nature: Nature | None = None
     morphology: Morphology | None = None
     geometry: Geometry | None = None
     notes: list[NoteEntry] | None = None
-    photometry_total: list[PhotometryTotalMeasurement] | None = None
-    photometry_total_corrected: list[PhotometryTotalMeasurement] | None = None
+    photometry: list[PhotometryTotalMeasurement] | None = None
+    corrected_photometry: list[PhotometryTotalMeasurement] | None = None
 
 
 class PGCObject(pydantic.BaseModel):
@@ -204,7 +204,7 @@ class AbsoluteVelocityUnits(pydantic.BaseModel):
 
 class Units(pydantic.BaseModel):
     coordinates: CoordinateUnits
-    velocity: dict[str, AbsoluteVelocityUnits]
+    corrected_cz: dict[str, AbsoluteVelocityUnits]
 
 
 class Schema(pydantic.BaseModel):

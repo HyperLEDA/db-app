@@ -704,7 +704,7 @@ def check_pgc_photometry(session: lib.TestSession, name_prefix: str) -> None:
 
     response = session.get(
         "/v1/query/simple",
-        params={"pgcs": pgcs, "page_size": 100, "catalogs": ["photometry_total"]},
+        params={"pgcs": pgcs, "page_size": 100, "catalogs": ["photometry"]},
     )
     response.raise_for_status()
     data = response.json()["data"]
@@ -713,11 +713,11 @@ def check_pgc_photometry(session: lib.TestSession, name_prefix: str) -> None:
 
     for obj in data["objects"]:
         catalogs = obj["catalogs"]
-        assert "photometry_total" in catalogs and catalogs["photometry_total"] is not None
-        assert len(catalogs["photometry_total"]) > 0
-        bands = {entry["band"] for entry in catalogs["photometry_total"]}
+        assert "photometry" in catalogs and catalogs["photometry"] is not None
+        assert len(catalogs["photometry"]) > 0
+        bands = {entry["band"] for entry in catalogs["photometry"]}
         assert set(PHOTOMETRY_BANDS).issubset(bands)
-        for entry in catalogs["photometry_total"]:
+        for entry in catalogs["photometry"]:
             assert entry["wavelength"] > 0
             assert entry["mag"] is not None
             assert entry["e_mag"] is not None

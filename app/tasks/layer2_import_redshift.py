@@ -157,7 +157,7 @@ class Layer2ImportRedshiftTask(layer2_common.Layer2CatalogImportTask):
         pgcs = [int(pgc) for pgc in agg["pgc"]]
         icrs = self.repository.get_layer2_icrs(pgcs)
         velocities = build_velocity_rows(agg, icrs, APEXES)
-        self.repository.save("layer2.velocity", velocities, delete_pgcs=pgcs)
+        self.repository.save("layer2.corrected_cz", velocities, delete_pgcs=pgcs)
 
     def run(self) -> None:
         last_update_dt = self.start_run(layer2.Catalog.REDSHIFT)
