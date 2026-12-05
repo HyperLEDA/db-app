@@ -12,9 +12,13 @@ from tests.lib.postgres import PostgresTestStorage
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
 
 
-def test_crossmatch_writes_results(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
-    table_name = "xmatch_write"
-    layer_seed.seed_crossmatch_preview_table(pg_storage.storage, table_name)
+def _run_crossmatch(
+    pg_storage: PostgresTestStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    table_name: str,
+    *,
+    radius_arcsec: float,
+) -> list[list[dict[str, object]]]:
     tables: list[list[dict[str, object]]] = []
 
     def create_table(**kwargs: Any) -> UUID:
@@ -26,13 +30,20 @@ def test_crossmatch_writes_results(pg_storage: PostgresTestStorage, monkeypatch:
     monkeypatch.setattr("prefect.artifacts.create_table_artifact", create_table)
     task = CrossmatchTask(
         structlog.get_logger(),
-        {"table_name": table_name, "radius_arcsec": 30.0, "batch_size": 10},
+        {"table_name": table_name, "radius_arcsec": radius_arcsec, "batch_size": 10},
     )
     task.prepare(tasks.Config(storage=pg_storage.config))
     try:
         task.run()
     finally:
         task.cleanup()
+    return tables
+
+
+def test_crossmatch_writes_results(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+    table_name = "xmatch_write"
+    layer_seed.seed_crossmatch_preview_table(pg_storage.storage, table_name)
+    tables = _run_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=30.0)
     stored = pg_storage.storage.query(
         "SELECT record_id, triage_status::text AS triage, metadata FROM layer0.crossmatch ORDER BY record_id"
     )
@@ -63,3 +74,38 @@ def test_crossmatch_writes_results(pg_storage: PostgresTestStorage, monkeypatch:
         },
     ]
     assert modified["modification_dt"].year != 2000
+
+
+def test_crossmatch_unions_all_designations(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+    storage = pg_storage.storage
+    table_name = "xmatch_multi_design"
+    layer_seed.seed_crossmatch_preview_table(storage, table_name)
+    storage.exec(
+        "INSERT INTO designation.data (record_id, design) VALUES (%s, %s), (%s, %s)",
+        params=["far", "FASHI 1", "far", "NGC 1"],
+    )
+    _run_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=15.0)
+    stored = {
+        row["record_id"]: row
+        for row in storage.query(
+            "SELECT record_id, triage_status::text AS triage, metadata FROM layer0.crossmatch ORDER BY record_id"
+        )
+    }
+    assert stored["far"]["triage"] == "pending"
+    assert stored["far"]["metadata"] == {
+        "candidates": [
+            {
+                "pgc": 100,
+                "parameters": {
+                    "coordinates": False,
+                    "name": True,
+                    "pgc": None,
+                    "redshift": None,
+                    "nature": None,
+                },
+            }
+        ],
+    }
+    assert stored["near"]["triage"] == "pending"
+    assert stored["near"]["metadata"]["candidates"][0]["pgc"] == 100
+    assert stored["near"]["metadata"]["candidates"][0]["parameters"]["coordinates"] is True

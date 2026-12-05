@@ -1,7 +1,13 @@
 import pytest
 
 from app.lib.crossmatch.data import candidates_to_metadata
-from app.lib.crossmatch.matching import distribution_key, distribution_rows, group_inputs, results_to_rows
+from app.lib.crossmatch.matching import (
+    distribution_key,
+    distribution_rows,
+    group_inputs,
+    resolve_inputs,
+    results_to_rows,
+)
 from app.lib.crossmatch.models import (
     CrossmatchResult,
     CrossmatchStatus,
@@ -51,6 +57,51 @@ def test_group_inputs_converts_cz_km_s_to_redshift() -> None:
         redshift_tolerance=0.05,
     )
     assert matches[Parameter.REDSHIFT] is False
+
+
+def test_resolve_inputs_unions_same_name_pgcs_across_designations() -> None:
+    inputs = [
+        {
+            "id": "r1",
+            "claimed_pgc": None,
+            "ra": 116.6812,
+            "dec": -5.7887,
+            "design": "FASHI 20230042103",
+            "cz": None,
+            "type_name": None,
+            "same_name_pgcs": None,
+            "neighbor_pgcs": None,
+            "neighbor_ras": None,
+            "neighbor_decs": None,
+            "neighbor_designs": None,
+            "neighbor_types": None,
+            "neighbor_czs": None,
+        },
+        {
+            "id": "r1",
+            "claimed_pgc": None,
+            "ra": 116.6812,
+            "dec": -5.7887,
+            "design": "PGC 21768",
+            "cz": None,
+            "type_name": None,
+            "same_name_pgcs": [21768],
+            "neighbor_pgcs": None,
+            "neighbor_ras": None,
+            "neighbor_decs": None,
+            "neighbor_designs": None,
+            "neighbor_types": None,
+            "neighbor_czs": None,
+        },
+    ]
+    matched = resolve_inputs(inputs, Resolver(radius_deg=15 / 3600), lambda _pgcs: set())
+    assert len(matched) == 1
+    result = matched[0].result
+    assert result.status == CrossmatchStatus.EXISTING
+    assert result.triage_status == TriageStatus.PENDING
+    assert result.matched_pgc == 21768
+    assert result.parameters[Parameter.NAME] is True
+    assert result.parameters[Parameter.COORDINATES] is False
 
 
 @pytest.mark.parametrize(

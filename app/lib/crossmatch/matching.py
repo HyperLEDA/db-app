@@ -1,4 +1,5 @@
 import math
+from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -121,7 +122,7 @@ def resolve_batch(
     by_record: Mapping[str, Mapping[str, Any]],
     record_pgc_by_id: Mapping[str, int | None],
     existing_pgcs: set[int],
-    design_to_pgcs: Mapping[str, list[int]],
+    same_name_pgcs_by_record: Mapping[str, list[int]],
     resolver: Resolver,
 ) -> list[MatchedRecord]:
     matched: list[MatchedRecord] = []
@@ -146,6 +147,7 @@ def resolve_batch(
                     )
         designation = rec_data["new_design"]
         record_pgc = record_pgc_by_id.get(record_id) if record_pgc_by_id else None
+        same_name_pgcs = same_name_pgcs_by_record.get(record_id) or None
         matched.append(
             MatchedRecord(
                 record_id=record_id,
@@ -153,7 +155,7 @@ def resolve_batch(
                     RecordEvidence(
                         neighbors=neighbors,
                         record_designation=designation,
-                        same_name_pgcs=design_to_pgcs.get(designation, []) if designation is not None else None,
+                        same_name_pgcs=same_name_pgcs,
                         record_pgc=record_pgc,
                         claimed_pgc_exists_in_layer2=record_pgc is not None and record_pgc in existing_pgcs,
                         record_redshift=rec_data.get("new_redshift"),
@@ -180,11 +182,16 @@ def resolve_inputs(
         else {}
     )
     claimed = {pgc for pgc in record_pgc_by_id.values() if pgc is not None}
+    # Union name hits across all designations for a record. SQL returns one row per designation;
+    # group_inputs keeps a single display name, so same-name PGCs are aggregated here instead.
+    same_name_pgcs_by_record: dict[str, set[int]] = defaultdict(set)
+    for row in inputs:
+        for pgc in row["same_name_pgcs"] or []:
+            same_name_pgcs_by_record[str(row["id"])].add(int(pgc))
     return resolve_batch(
         group_inputs(inputs),
         record_pgc_by_id,
         layer2_pgcs(list(claimed)),
-        # Deduplicated here rather than in SQL: an ordered DISTINCT aggregate forces a sort over all name matches.
-        {row["design"]: sorted(set(row["same_name_pgcs"] or [])) for row in inputs if row["design"] is not None},
+        {record_id: sorted(pgcs) for record_id, pgcs in same_name_pgcs_by_record.items()},
         resolver,
     )
