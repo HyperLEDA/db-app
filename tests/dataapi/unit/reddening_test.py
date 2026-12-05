@@ -109,7 +109,7 @@ def test_build_response_returns_observed_and_corrected_photometry() -> None:
                     sgb=10.0,
                     ebv=0.03,
                 ),
-                photometry_total=model.PhotometryTotalCatalog(
+                photometry=model.PhotometryTotalCatalog(
                     measurements=[
                         model.PhotometryTotalMeasurement(
                             band="V",
@@ -131,7 +131,7 @@ def test_build_response_returns_observed_and_corrected_photometry() -> None:
                         ),
                     ]
                 ),
-                photometry_total_corrected=model.PhotometryTotalCatalog(
+                corrected_photometry=model.PhotometryTotalCatalog(
                     measurements=[
                         model.PhotometryTotalMeasurement(
                             band="g",
@@ -155,11 +155,11 @@ def test_build_response_returns_observed_and_corrected_photometry() -> None:
     assert catalogs.nature.type_name == "G"
     assert catalogs.coordinates is not None
     assert catalogs.coordinates.galactic.lon == pytest.approx(240.0)
-    assert catalogs.photometry_total is not None
-    assert len(catalogs.photometry_total) == 2
-    assert catalogs.photometry_total_corrected is not None
-    assert len(catalogs.photometry_total_corrected) == 1
-    assert catalogs.photometry_total_corrected[0].mag == pytest.approx(13.0 - 3.237 * 0.03)
+    assert catalogs.photometry is not None
+    assert len(catalogs.photometry) == 2
+    assert catalogs.corrected_photometry is not None
+    assert len(catalogs.corrected_photometry) == 1
+    assert catalogs.corrected_photometry[0].mag == pytest.approx(13.0 - 3.237 * 0.03)
 
 
 def test_build_response_without_corrected_photometry() -> None:
@@ -181,7 +181,7 @@ def test_build_response_without_corrected_photometry() -> None:
                     sgb=10.0,
                     ebv=None,
                 ),
-                photometry_total=model.PhotometryTotalCatalog(
+                photometry=model.PhotometryTotalCatalog(
                     measurements=[
                         model.PhotometryTotalMeasurement(
                             band="g",
@@ -199,5 +199,5 @@ def test_build_response_without_corrected_photometry() -> None:
     ]
 
     catalogs = responder.build_response(objects).objects[0].catalogs
-    assert catalogs.photometry_total is not None
-    assert catalogs.photometry_total_corrected is None
+    assert catalogs.photometry is not None
+    assert catalogs.corrected_photometry is None

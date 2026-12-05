@@ -12,7 +12,7 @@ from app.specs import fieldapi
 ENABLED_CATALOGS = [
     layer2.Catalog.OBJECTS,
     layer2.Catalog.REDSHIFT,
-    layer2.Catalog.VELOCITY,
+    layer2.Catalog.CORRECTED_CZ,
     layer2.Catalog.MORPHOLOGY,
     layer2.Catalog.GEOMETRY,
 ]

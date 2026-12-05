@@ -537,7 +537,7 @@ def test_iter_new_photometry_batches_small_and_bulk_modes(
         datatypes = [str(d) for d in batch["datatype"]]
         observed.append((offset, pgcs, by_pgc_band, datatypes))
         repo.save(
-            "layer2.photometry_total",
+            "layer2.photometry",
             table.QTable({"pgc": [pgcs[0]], "band": ["V"], "mag": [12.0], "e_mag": [0.1]}),
             delete_pgcs=sorted(set(pgcs)),
         )
@@ -572,7 +572,7 @@ def test_get_orphaned_pgcs_deduplicates_multi_band_photometry_rows(
         conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
     )
     repo.save(
-        "layer2.photometry_total",
+        "layer2.photometry",
         table.QTable(
             {
                 "pgc": [100, 200, 200, 200],
@@ -583,6 +583,6 @@ def test_get_orphaned_pgcs_deduplicates_multi_band_photometry_rows(
         ),
     )
 
-    orphaned = repo.get_orphaned_pgcs([layer2.Catalog.PHOTOMETRY__TOTAL])
+    orphaned = repo.get_orphaned_pgcs([layer2.Catalog.PHOTOMETRY])
 
-    assert orphaned == {"layer2.photometry_total": [200]}
+    assert orphaned == {"layer2.photometry": [200]}

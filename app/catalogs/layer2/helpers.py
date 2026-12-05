@@ -1,25 +1,25 @@
 from app.catalogs.layer2 import (
     additional_designations,
+    corrected_cz,
     corrected_photometry,
     geometry,
     interface,
     morphology,
     note,
     objects,
-    photometry_total,
+    photometry,
     redshift,
-    velocity,
 )
 
 _CATALOG_OBJECT_TYPES: dict[interface.Catalog, type[interface.CatalogObject]] = {
     interface.Catalog.ADDITIONAL_DESIGNATIONS: additional_designations.AdditionalDesignationsCatalogObject,
     interface.Catalog.REDSHIFT: redshift.RedshiftCatalogObject,
-    interface.Catalog.VELOCITY: velocity.VelocityCatalogObject,
+    interface.Catalog.CORRECTED_CZ: corrected_cz.CorrectedCzCatalogObject,
     interface.Catalog.MORPHOLOGY: morphology.MorphologyCatalogObject,
     interface.Catalog.GEOMETRY: geometry.GeometryCatalogObject,
     interface.Catalog.OBJECTS: objects.ObjectsCatalogObject,
     interface.Catalog.NOTE: note.NoteCatalogObject,
-    interface.Catalog.PHOTOMETRY__TOTAL: photometry_total.PhotometryTotalCatalogObject,
+    interface.Catalog.PHOTOMETRY: photometry.PhotometryCatalogObject,
     interface.Catalog.CORRECTED_PHOTOMETRY: corrected_photometry.CorrectedPhotometryCatalogObject,
 }
 

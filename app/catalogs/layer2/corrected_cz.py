@@ -5,16 +5,16 @@ from app.catalogs.layer2 import interface
 
 
 @final
-class VelocityCatalogObject(interface.CatalogObject):
+class CorrectedCzCatalogObject(interface.CatalogObject):
     @classmethod
     @override
     def catalog(cls) -> interface.Catalog:
-        return interface.Catalog.VELOCITY
+        return interface.Catalog.CORRECTED_CZ
 
     @classmethod
     @override
     def table(cls) -> str:
-        return "layer2.velocity"
+        return "layer2.corrected_cz"
 
     @classmethod
     @override

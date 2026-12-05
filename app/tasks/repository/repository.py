@@ -151,7 +151,7 @@ class Repository(postgres.TransactionalPGRepository):
             query = f"DELETE FROM {layer2_table} WHERE pgc = ANY(%s)"
             self._storage.exec(query, params=[pgcs])
             if catalog is layer2.Catalog.REDSHIFT:
-                self._storage.exec("DELETE FROM layer2.velocity WHERE pgc = ANY(%s)", params=[pgcs])
+                self._storage.exec("DELETE FROM layer2.corrected_cz WHERE pgc = ANY(%s)", params=[pgcs])
 
     def save(self, table_name: str, data: table.QTable, *, delete_pgcs: list[int] | None = None) -> None:
         if len(data) == 0 and not delete_pgcs:
@@ -489,7 +489,7 @@ class Repository(postgres.TransactionalPGRepository):
         select_query = sql.SQL(
             """
             SELECT p.pgc, p.band, p.mag, p.e_mag, o.ebv, m.t, g.a25, g.b25, r.a_ebv
-            FROM layer2.photometry_total AS p
+            FROM layer2.photometry AS p
             LEFT JOIN layer2.objects AS o ON o.pgc = p.pgc
             LEFT JOIN layer2.morphology AS m ON m.pgc = p.pgc
             LEFT JOIN layer2.geometry AS g ON g.pgc = p.pgc

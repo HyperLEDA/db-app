@@ -30,7 +30,7 @@ DATA_SCHEMA = spec.Schema(
                 e_lat="arcsec",
             ),
         ),
-        velocity={},
+        corrected_cz={},
     )
 )
 
@@ -103,7 +103,7 @@ def _velocities_from_stored(
 ) -> dict[str, spec.AbsoluteVelocity]:
     result: dict[str, spec.AbsoluteVelocity] = {}
     for key, measurement in velocities.items():
-        catalog_schema.units.velocity[key] = VELOCITY_SCHEMA
+        catalog_schema.units.corrected_cz[key] = VELOCITY_SCHEMA
         result[key] = spec.AbsoluteVelocity(v=measurement.v, e_v=measurement.e_v)
     return result
 
@@ -208,20 +208,19 @@ class StructuredResponder(interface.ObjectResponder):
                     for note in obj.catalogs.notes.notes
                 ]
 
-            if obj.catalogs.photometry_total is not None:
-                catalogs.photometry_total = [
-                    _photometry_total_measurement(measurement)
-                    for measurement in obj.catalogs.photometry_total.measurements
+            if obj.catalogs.photometry is not None:
+                catalogs.photometry = [
+                    _photometry_total_measurement(measurement) for measurement in obj.catalogs.photometry.measurements
                 ]
 
-            if obj.catalogs.photometry_total_corrected is not None:
-                catalogs.photometry_total_corrected = [
+            if obj.catalogs.corrected_photometry is not None:
+                catalogs.corrected_photometry = [
                     _photometry_total_measurement(measurement)
-                    for measurement in obj.catalogs.photometry_total_corrected.measurements
+                    for measurement in obj.catalogs.corrected_photometry.measurements
                 ]
 
-            if obj.catalogs.velocity:
-                catalogs.velocity = _velocities_from_stored(obj.catalogs.velocity, catalog_schema)
+            if obj.catalogs.corrected_cz:
+                catalogs.corrected_cz = _velocities_from_stored(obj.catalogs.corrected_cz, catalog_schema)
 
             pgc_objects.append(spec.PGCObject(pgc=obj.pgc, catalogs=catalogs))
 

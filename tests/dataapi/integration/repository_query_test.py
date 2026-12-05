@@ -348,14 +348,14 @@ def test_query_photometry_total(
 ) -> None:
     layer_seed.register_pgcs(storage, [5001])
     storage.exec(
-        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
+        "INSERT INTO layer2.photometry (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
         params=[5001, "V", 12.5, 0.1],
     )
 
-    result = repo.query_catalogs([layer2.Catalog.PHOTOMETRY__TOTAL], [5001])
+    result = repo.query_catalogs([layer2.Catalog.PHOTOMETRY], [5001])
 
     assert len(result) == 1
-    photometry = result[0].catalogs.photometry_total
+    photometry = result[0].catalogs.photometry
     assert photometry is not None
     assert len(photometry.measurements) == 1
     measurement = photometry.measurements[0]
@@ -367,7 +367,7 @@ def test_query_photometry_total(
     assert measurement.mag == pytest.approx(12.5)
     assert measurement.e_mag is not None
     assert measurement.e_mag == pytest.approx(0.1)
-    assert result[0].catalogs.photometry_total_corrected is None
+    assert result[0].catalogs.corrected_photometry is None
 
 
 def test_query_corrected_photometry_with_total(
@@ -376,7 +376,7 @@ def test_query_corrected_photometry_with_total(
 ) -> None:
     layer_seed.register_pgcs(storage, [5002])
     storage.exec(
-        "INSERT INTO layer2.photometry_total (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
+        "INSERT INTO layer2.photometry (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
         params=[5002, "g", 13.0, 0.1],
     )
     storage.exec(
@@ -384,9 +384,9 @@ def test_query_corrected_photometry_with_total(
         params=[5002, "g", 12.7, 0.1],
     )
 
-    result = repo.query_catalogs([layer2.Catalog.PHOTOMETRY__TOTAL], [5002])
+    result = repo.query_catalogs([layer2.Catalog.PHOTOMETRY], [5002])
 
-    corrected = result[0].catalogs.photometry_total_corrected
+    corrected = result[0].catalogs.corrected_photometry
     assert corrected is not None
     assert len(corrected.measurements) == 1
     assert corrected.measurements[0].band == "g"
