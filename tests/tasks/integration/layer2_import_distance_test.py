@@ -71,7 +71,7 @@ def test_import_distance_saves_direct_and_single_cf4pp_root(
     storage.exec(
         """
         INSERT INTO distance.methods (id, indicator, title)
-        VALUES ('TRGB', 'standard candle', 'TRGB')
+        VALUES ('TRGB', 'standard candle', 'TRGB'), ('CF4++', 'redshift', 'CF4++')
         ON CONFLICT (id) DO NOTHING
         """
     )
