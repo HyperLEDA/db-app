@@ -24,8 +24,11 @@ class _MockDistanceProvider(interface.DistanceProvider):
     def prepare(self, data_dir: pathlib.Path) -> None:
         _ = data_dir
 
-    def calculate_distance(self, targets: list[fieldapi.DistanceTarget]) -> list[list[float]]:
-        return [[12.5] if target.z < 0.05 else [] for target in targets]
+    def calculate_distance(self, targets: list[fieldapi.DistanceTarget]) -> list[list[fieldapi.DistanceSolution]]:
+        return [
+            [fieldapi.DistanceSolution(distance_mpc=12.5, e_distance_mpc=1.2)] if target.z < 0.05 else []
+            for target in targets
+        ]
 
 
 @pytest.fixture
@@ -108,7 +111,10 @@ def test_distance_returns_solutions_in_order(client: testclient.TestClient) -> N
         },
     )
     assert response.status_code == 200
-    assert response.json()["data"]["distances_mpc"] == [[12.5], []]
+    assert response.json()["data"]["solutions"] == [
+        [{"distance_mpc": 12.5, "e_distance_mpc": 1.2}],
+        [],
+    ]
 
 
 def test_distance_on_sample_dataset(client: testclient.TestClient) -> None:

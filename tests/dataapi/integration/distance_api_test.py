@@ -13,8 +13,13 @@ class _MockFieldAPIClient(fieldapi_spec.FieldAPIClient):
     def sample_sfd_ebv(self, coordinates: list[fieldapi_spec.SkyCoordinate]) -> list[float]:
         return [0.0 for _ in coordinates]
 
-    def calculate_cf4pp_distance(self, targets: list[fieldapi_spec.DistanceTarget]) -> list[list[float]]:
-        return [[15.84] if target.z < 0.05 else [] for target in targets]
+    def calculate_cf4pp_distance(
+        self, targets: list[fieldapi_spec.DistanceTarget]
+    ) -> list[list[fieldapi_spec.DistanceSolution]]:
+        return [
+            [fieldapi_spec.DistanceSolution(distance_mpc=15.84, e_distance_mpc=1.1)] if target.z < 0.05 else []
+            for target in targets
+        ]
 
 
 def _client() -> testclient.TestClient:
@@ -36,8 +41,8 @@ def test_calculate_distance() -> None:
     )
     assert response.status_code == 200
     assert response.json()["data"]["results"] == [
-        {"distances_mpc": [15.84]},
-        {"distances_mpc": []},
+        {"solutions": [{"distance_mpc": 15.84, "e_distance_mpc": 1.1}]},
+        {"solutions": []},
     ]
 
 

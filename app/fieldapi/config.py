@@ -17,6 +17,7 @@ class DistanceSolverConfig(pydantic.BaseModel):
     d_max_mph: float = 160.0
     h: float = 0.75
     n_steps: int = pydantic.Field(default=800, ge=2)
+    sigma_v_nl_kms: float = pydantic.Field(default=190.0, ge=0.0)
 
 
 class DatasetConfig(pydantic.BaseModel):

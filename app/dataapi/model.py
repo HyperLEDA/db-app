@@ -92,6 +92,19 @@ class PhotometryTotalCatalog:
 
 
 @dataclass
+class DistanceMeasurement:
+    method: str
+    indicator: str
+    d: float
+    e_d: float
+
+
+@dataclass
+class DistanceCatalog:
+    measurements: list[DistanceMeasurement]
+
+
+@dataclass
 class Catalogs:
     additional_designations: AdditionalDesignationsCatalog | None = None
     objects: ObjectsCatalog | None = None
@@ -102,6 +115,7 @@ class Catalogs:
     photometry: PhotometryTotalCatalog | None = None
     corrected_photometry: PhotometryTotalCatalog | None = None
     corrected_cz: dict[str, Velocity] | None = None
+    distance: DistanceCatalog | None = None
 
 
 @dataclass
@@ -114,6 +128,8 @@ __all__ = [
     "AdditionalDesignation",
     "AdditionalDesignationsCatalog",
     "Catalogs",
+    "DistanceCatalog",
+    "DistanceMeasurement",
     "GeometryCatalog",
     "Layer2Object",
     "MorphologyCatalog",

@@ -18,5 +18,5 @@ class SampleProvider(DatasetProvider, abc.ABC):
 
 class DistanceProvider(DatasetProvider, abc.ABC):
     @abc.abstractmethod
-    def calculate_distance(self, targets: list[spec.DistanceTarget]) -> list[list[float]]:
+    def calculate_distance(self, targets: list[spec.DistanceTarget]) -> list[list[spec.DistanceSolution]]:
         pass

@@ -13,11 +13,11 @@ class Distance:
         if not targets:
             return []
 
-        key_to_index: dict[tuple[float, float, float], int] = {}
+        key_to_index: dict[tuple[float, float, float, float], int] = {}
         unique: list[fieldapi_spec.DistanceTarget] = []
         query_indexes: list[int] = []
         for target in targets:
-            key = (target.coordinate.ra, target.coordinate.dec, target.z)
+            key = (target.coordinate.ra, target.coordinate.dec, target.z, target.e_z)
             if key not in key_to_index:
                 key_to_index[key] = len(unique)
                 unique.append(
@@ -25,9 +25,21 @@ class Distance:
                         ra_deg=target.coordinate.ra,
                         dec_deg=target.coordinate.dec,
                         z=target.z,
+                        e_z=target.e_z,
                     )
                 )
             query_indexes.append(key_to_index[key])
 
         distances = self._fieldapi_client.calculate_cf4pp_distance(unique)
-        return [spec.DistanceAtTarget(distances_mpc=distances[index]) for index in query_indexes]
+        return [
+            spec.DistanceAtTarget(
+                solutions=[
+                    spec.CalculatedDistanceSolution(
+                        distance_mpc=solution.distance_mpc,
+                        e_distance_mpc=solution.e_distance_mpc,
+                    )
+                    for solution in distances[index]
+                ]
+            )
+            for index in query_indexes
+        ]

@@ -55,7 +55,9 @@ class DatasetRegistry:
             raise errors.NotFoundError("dataset", dataset_id)
         return provider.sample(coordinates)
 
-    def calculate_distance(self, dataset_id: str, targets: list[spec.DistanceTarget]) -> list[list[float]]:
+    def calculate_distance(
+        self, dataset_id: str, targets: list[spec.DistanceTarget]
+    ) -> list[list[spec.DistanceSolution]]:
         provider = self._provider(dataset_id)
         if not isinstance(provider, provider_interface.DistanceProvider):
             raise errors.NotFoundError("dataset", dataset_id)

@@ -7,6 +7,7 @@ import pytest
 
 from app.fieldapi import config as fieldapi_config
 from app.fieldapi.providers import cf4pp
+from app.specs import fieldapi as spec
 
 
 def _dataset() -> fieldapi_config.DatasetConfig:
@@ -31,7 +32,8 @@ def _dataset() -> fieldapi_config.DatasetConfig:
 
 def _write_grid(path: pathlib.Path, velocity: np.ndarray | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, v_mean=np.zeros((3, 4, 4, 4)) if velocity is None else velocity)
+    mean = np.zeros((3, 4, 4, 4)) if velocity is None else velocity
+    np.savez(path, v_mean=mean, v_std=np.zeros_like(mean))
 
 
 def _prepared_zero_provider() -> cf4pp.CF4PPProvider:
@@ -81,26 +83,53 @@ def test_prepare_replaces_corrupt_grid() -> None:
 
 def test_hubble_flow_root_includes_sub_cell_distances() -> None:
     provider = _prepared_zero_provider()
-    distances = provider.distances_for_cmb_velocity(
+    solutions = provider.distances_for_cmb_velocity(
         np.array([171.14]),
         np.array([12.67]),
         np.array([50.0]),
     )
-    assert distances[0] == [pytest.approx(50.0 / 100.0 / 0.75)]
+    assert solutions[0][0].distance_mpc == pytest.approx(50.0 / 100.0 / 0.75)
+    assert solutions[0][0].e_distance_mpc == pytest.approx(190.0 / (100.0 * 0.75))
 
 
 def test_velocity_beyond_trusted_sphere_has_no_root() -> None:
     provider = _prepared_zero_provider()
-    distances = provider.distances_for_cmb_velocity(
+    solutions = provider.distances_for_cmb_velocity(
         np.array([171.14]),
         np.array([12.67]),
         np.array([100.0 * 20.0 + 500.0]),
     )
-    assert distances == [[]]
+    assert solutions == [[]]
 
 
 def test_distance_roots_returns_every_crossing() -> None:
     distances = np.linspace(0.0, 30.0, 301)
     residual = np.array([(distance - 5.0) * (distance - 10.0) * (distance - 15.0) for distance in distances])
     roots = cf4pp.distance_roots_mph(distances, residual[None, :])
-    assert roots[0] == [pytest.approx(5.0, abs=0.02), pytest.approx(10.0, abs=0.02), pytest.approx(15.0, abs=0.02)]
+    assert [distance for distance, _slope in roots[0]] == [
+        pytest.approx(5.0, abs=0.02),
+        pytest.approx(10.0, abs=0.02),
+        pytest.approx(15.0, abs=0.02),
+    ]
+
+
+def test_grid_dispersion_increases_distance_uncertainty() -> None:
+    dataset = _dataset()
+    velocity = np.zeros((3, 8, 8, 8), dtype=np.float64)
+    velocity_std = np.full((3, 8, 8, 8), 10.0)
+    provider = cf4pp.CF4PPProvider(dataset, velocity=velocity, velocity_std=velocity_std)
+    solution = provider.distances_for_cmb_velocity(
+        np.array([171.14]),
+        np.array([12.67]),
+        np.array([50.0]),
+    )[0][0]
+    sigma = float(np.sqrt(10.0**2 + 190.0**2))
+    assert solution.e_distance_mpc == pytest.approx(sigma / (100.0 * 0.75))
+
+
+def test_redshift_error_increases_distance_uncertainty() -> None:
+    provider = _prepared_zero_provider()
+    base = provider.calculate_distance([spec.DistanceTarget(ra_deg=171.14, dec_deg=12.67, z=0.003)])[0][0]
+    wider = provider.calculate_distance([spec.DistanceTarget(ra_deg=171.14, dec_deg=12.67, z=0.003, e_z=0.001)])[0][0]
+    assert wider.distance_mpc == pytest.approx(base.distance_mpc)
+    assert wider.e_distance_mpc > base.e_distance_mpc

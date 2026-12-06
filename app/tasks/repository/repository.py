@@ -27,6 +27,41 @@ _DATATYPE_DTYPE = f"U{max(len(member.value) for member in enums.DataType)}"
 _DEFAULT_E_CZ = u.Quantity(100, u.Unit("km/s"))
 _DEFAULT_E_MAG = 0.3
 
+
+def _iter_pgc_list(pgcs: list[int], batch_size: int) -> Iterator[tuple[int, list[int]]]:
+    offset = 0
+    for start in range(0, len(pgcs), batch_size):
+        batch = pgcs[start : start + batch_size]
+        yield offset, batch
+        offset = batch[-1]
+
+
+def _empty_distance_records() -> table.QTable:
+    return table.QTable(
+        {
+            "pgc": np.array([], dtype=np.int64),
+            "method_id": np.array([], dtype=str),
+            "modulus": np.array([], dtype=np.float64),
+            "em_modulus": np.array([], dtype=np.float64),
+            "ep_modulus": np.array([], dtype=np.float64),
+            "scatter": np.array([], dtype=np.float64),
+            "datatype": np.array([], dtype=_DATATYPE_DTYPE),
+        }
+    )
+
+
+def _empty_cf4pp_inputs() -> table.QTable:
+    return table.QTable(
+        {
+            "pgc": np.array([], dtype=np.int64),
+            "ra": np.array([], dtype=np.float64),
+            "dec": np.array([], dtype=np.float64),
+            "cz": np.array([], dtype=np.float64),
+            "e_cz": np.array([], dtype=np.float64),
+        }
+    )
+
+
 _TABLES_JOIN = "JOIN layer0.tables AS t ON o.table_id = t.id"
 _GEOMETRY_SELECT_COLUMNS = """
 l1.a, l1.b, l1.pa, bands.id AS band, bands.waveref, t.datatype,
@@ -469,6 +504,140 @@ class Repository(postgres.TransactionalPGRepository):
             batch_size,
             extra_joins=_TABLES_JOIN,
         )
+
+    def iter_distance_changed_pgc_batches(
+        self,
+        dt: datetime.datetime,
+        batch_size: int,
+        *,
+        full_scan: bool = False,
+    ) -> Iterator[tuple[int, list[int]]]:
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+
+        if full_scan:
+            select_query = sql.SQL(
+                """
+                SELECT pgc
+                FROM (
+                    SELECT DISTINCT r.pgc AS pgc
+                    FROM distance.data AS d
+                    JOIN layer0.records AS r ON d.record_id = r.id
+                    WHERE r.pgc IS NOT NULL
+                    UNION
+                    SELECT pgc FROM layer2.cz
+                    UNION
+                    SELECT pgc FROM layer2.distance
+                ) AS changed
+                ORDER BY pgc
+                """
+            )
+            return self._iter_distinct_pgc_batches(select_query, [], batch_size, bulk=True)
+
+        probed_pgcs = self._probe_changed_pgcs(dt, BULK_NEW_RECORDS_PGC_THRESHOLD + 1)
+        if not probed_pgcs:
+            return iter(())
+        if len(probed_pgcs) <= BULK_NEW_RECORDS_PGC_THRESHOLD:
+            return _iter_pgc_list(probed_pgcs, batch_size)
+
+        select_query = sql.SQL(
+            """
+            SELECT DISTINCT pgc
+            FROM common.pgc_changes
+            WHERE changed_at > %s
+            ORDER BY pgc
+            """
+        )
+        return self._iter_distinct_pgc_batches(select_query, [dt], batch_size, bulk=True)
+
+    def get_distance_records_for_pgcs(self, pgcs: list[int]) -> table.QTable:
+        if not pgcs:
+            return _empty_distance_records()
+        rows = self._storage.query(
+            """
+            SELECT o.pgc, cal.method_id, d.modulus, d.em_modulus, d.ep_modulus, cal.scatter, t.datatype
+            FROM distance.data AS d
+            JOIN distance.calibrations AS cal ON d.calib_id = cal.id
+            JOIN layer0.records AS o ON d.record_id = o.id
+            JOIN layer0.tables AS t ON o.table_id = t.id
+            WHERE o.pgc = ANY(%s)
+            ORDER BY o.pgc, cal.method_id
+            """,
+            params=[pgcs],
+        )
+        if not rows:
+            return _empty_distance_records()
+
+        def _optional(value: object) -> float:
+            return np.nan if value is None else float(value)
+
+        return table.QTable(
+            {
+                "pgc": np.asarray([int(row["pgc"]) for row in rows], dtype=np.int64),
+                "method_id": np.asarray([str(row["method_id"]) for row in rows], dtype=str),
+                "modulus": np.asarray([float(row["modulus"]) for row in rows], dtype=np.float64),
+                "em_modulus": np.asarray([_optional(row["em_modulus"]) for row in rows], dtype=np.float64),
+                "ep_modulus": np.asarray([_optional(row["ep_modulus"]) for row in rows], dtype=np.float64),
+                "scatter": np.asarray([_optional(row["scatter"]) for row in rows], dtype=np.float64),
+                "datatype": np.fromiter(
+                    (getattr(row["datatype"], "value", row["datatype"]) for row in rows),
+                    dtype=_DATATYPE_DTYPE,
+                    count=len(rows),
+                ),
+            },
+            copy=False,
+        )
+
+    def get_cf4pp_inputs_for_pgcs(self, pgcs: list[int]) -> table.QTable:
+        if not pgcs:
+            return _empty_cf4pp_inputs()
+        rows = self._storage.query(
+            """
+            SELECT o.pgc, o.ra, o.dec, c.cz, c.e_cz
+            FROM layer2.objects AS o
+            JOIN layer2.cz AS c USING (pgc)
+            WHERE o.pgc = ANY(%s)
+              AND o.ra IS NOT NULL
+              AND o.dec IS NOT NULL
+              AND c.cz BETWEEN -4000 AND 20000
+            ORDER BY o.pgc
+            """,
+            params=[pgcs],
+        )
+        if not rows:
+            return _empty_cf4pp_inputs()
+        return table.QTable(
+            {
+                "pgc": np.asarray([int(row["pgc"]) for row in rows], dtype=np.int64),
+                "ra": np.asarray([float(row["ra"]) for row in rows], dtype=np.float64),
+                "dec": np.asarray([float(row["dec"]) for row in rows], dtype=np.float64),
+                "cz": np.asarray([float(row["cz"]) for row in rows], dtype=np.float64),
+                "e_cz": np.asarray([float(row["e_cz"]) for row in rows], dtype=np.float64),
+            },
+            copy=False,
+        )
+
+    def _iter_distinct_pgc_batches(
+        self,
+        select_query: sql.Composable,
+        params: Sequence[Any],
+        batch_size: int,
+        *,
+        bulk: bool,
+    ) -> Iterator[tuple[int, list[int]]]:
+        def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
+            _ = cols
+            return table.QTable({"pgc": np.asarray(pgcs, dtype=np.int64)}, copy=False)
+
+        for offset, tbl in self._iter_copy_pgc_batches(
+            select_query,
+            params,
+            ("int4",),
+            _build,
+            batch_size,
+            bulk=bulk,
+        ):
+            yield offset, [int(pgc) for pgc in tbl["pgc"]]
 
     def iter_corrected_photometry_batches(
         self,

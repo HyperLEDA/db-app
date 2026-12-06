@@ -18,5 +18,5 @@ class Actions(presentation.Actions):
         return spec.SampleResponse(values=values)
 
     def calculate_distance(self, request: spec.DistanceRequest) -> spec.DistanceResponse:
-        distances = self.dataset_registry.calculate_distance(request.dataset, request.targets)
-        return spec.DistanceResponse(distances_mpc=distances)
+        solutions = self.dataset_registry.calculate_distance(request.dataset, request.targets)
+        return spec.DistanceResponse(solutions=solutions)

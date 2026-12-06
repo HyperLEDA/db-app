@@ -31,6 +31,7 @@ DATA_SCHEMA = spec.Schema(
             ),
         ),
         corrected_cz={},
+        distance=spec.DistanceUnits(d="Mpc", e_d="Mpc"),
     )
 )
 
@@ -221,6 +222,17 @@ class StructuredResponder(interface.ObjectResponder):
 
             if obj.catalogs.corrected_cz:
                 catalogs.corrected_cz = _velocities_from_stored(obj.catalogs.corrected_cz, catalog_schema)
+
+            if obj.catalogs.distance is not None:
+                catalogs.distance = [
+                    spec.DistanceMeasurement(
+                        method=measurement.method,
+                        indicator=measurement.indicator,
+                        d=measurement.d,
+                        e_d=measurement.e_d,
+                    )
+                    for measurement in obj.catalogs.distance.measurements
+                ]
 
             pgc_objects.append(spec.PGCObject(pgc=obj.pgc, catalogs=catalogs))
 
