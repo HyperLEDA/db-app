@@ -29,13 +29,15 @@ def test_refresh_updates_only_stale_tables(
     layer_seed.create_table(storage, table_name, bib_id)
     layer_seed.register_records(storage, table_name, ["r1"])
     storage.exec(
-        sql.SQL("ALTER TABLE rawdata.{} ADD COLUMN name text, ADD COLUMN ra double precision").format(
-            sql.Identifier(table_name)
-        )
+        sql.SQL(
+            "ALTER TABLE rawdata.{} ADD COLUMN name text, ADD COLUMN ra double precision, ADD COLUMN hl_south boolean"
+        ).format(sql.Identifier(table_name))
     )
     storage.exec(
-        sql.SQL("INSERT INTO rawdata.{} (name, ra) VALUES (%s, %s), (%s, %s)").format(sql.Identifier(table_name)),
-        params=["a", 1.0, "b", None],
+        sql.SQL("INSERT INTO rawdata.{} (name, ra, hl_south) VALUES (%s, %s, %s), (%s, %s, %s)").format(
+            sql.Identifier(table_name)
+        ),
+        params=["a", 1.0, True, "b", None, False],
     )
 
     def stats() -> tuple[dict, object, object]:
@@ -49,6 +51,7 @@ def test_refresh_updates_only_stale_tables(
     expected_cols = {
         "name": {"non_null_count": 2, "min": "a", "max": "b"},
         "ra": {"non_null_count": 1, "min": 1.0, "max": 1.0},
+        "hl_south": {"non_null_count": 2, "min": False, "max": True},
     }
     refresh_task.run()
     cache, modified, refreshed = stats()

@@ -1073,12 +1073,7 @@ class Repository(postgres.TransactionalPGRepository):
                 sql.SQL("COUNT({}) AS {}").format(sql.Identifier(name), sql.Identifier(f"__nn_{index}"))
             )
             if _supports_min_max(data_type):
-                select_parts.append(
-                    sql.SQL("MIN({}) AS {}").format(sql.Identifier(name), sql.Identifier(f"__min_{index}"))
-                )
-                select_parts.append(
-                    sql.SQL("MAX({}) AS {}").format(sql.Identifier(name), sql.Identifier(f"__max_{index}"))
-                )
+                select_parts.extend(_min_max_select_parts(name, data_type, index))
 
         query = sql.SQL("SELECT {} FROM {}.{}").format(
             sql.SQL(", ").join(select_parts),
@@ -1311,6 +1306,22 @@ def _statistics_to_json(progress: table_statistics.TableProgress) -> str:
 
 def _supports_min_max(data_type: str) -> bool:
     return mapping.type_map.get(data_type, data_type) in _MIN_MAX_TYPES
+
+
+def _min_max_select_parts(name: str, data_type: str, index: int) -> list[sql.Composable]:
+    column = sql.Identifier(name)
+    min_alias = sql.Identifier(f"__min_{index}")
+    max_alias = sql.Identifier(f"__max_{index}")
+    # PostgreSQL has no MIN/MAX for boolean; cast through integer instead.
+    if mapping.type_map.get(data_type, data_type) == mapping.TYPE_BOOLEAN:
+        return [
+            sql.SQL("MIN({}::integer)::boolean AS {}").format(column, min_alias),
+            sql.SQL("MAX({}::integer)::boolean AS {}").format(column, max_alias),
+        ]
+    return [
+        sql.SQL("MIN({}) AS {}").format(column, min_alias),
+        sql.SQL("MAX({}) AS {}").format(column, max_alias),
+    ]
 
 
 def _stat_value(value: Any) -> table_statistics.StatValue | None:
