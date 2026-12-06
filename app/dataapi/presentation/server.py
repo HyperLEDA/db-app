@@ -48,6 +48,12 @@ class API:
         response = self.actions.list_reddening_references()
         return server.APIOkResponse(data=response)
 
+    def calculate_distance(
+        self, request: spec.CalculateDistanceRequest
+    ) -> server.APIOkResponse[spec.CalculateDistanceResponse]:
+        response = self.actions.calculate_distance(request)
+        return server.APIOkResponse(data=response)
+
 
 class Server(server.WebServer):
     def __init__(
@@ -102,6 +108,14 @@ When coordinates are specified, results are sorted by increasing distance to the
                 api.calculate_reddening,
                 "Calculate reddening for a batch of sky positions.",
                 "Returns SFD E(B-V) and F99 extinction in each filter of the requested photometric system.",
+            ),
+            server.Route(
+                "/v1/calculator/distance",
+                http.HTTPMethod.POST,
+                api.calculate_distance,
+                "Calculate CF4++ distances from sky position and redshift.",
+                "Takes J2000 coordinates and heliocentric redshift. "
+                "Returns every CF4++ distance solution along the line of sight, in Mpc.",
             ),
         ]
 

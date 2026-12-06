@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
@@ -7,6 +8,25 @@ from astropy import units as u
 from astropy.time import Time
 
 CoordinateFrame = Literal["galactic", "supergalactic"]
+
+
+@dataclass(frozen=True)
+class Apex:
+    lon: float
+    e_lon: float
+    lat: float
+    e_lat: float
+    vel: float
+    e_vel: float
+
+
+APEXES: dict[str, Apex] = {
+    "heliocentric": Apex(lon=0.0, e_lon=0.0, lat=0.0, e_lat=0.0, vel=0.0, e_vel=0.0),
+    # https://ui.adsabs.harvard.edu/abs/2025A%26A...698A.178M/abstract
+    "local_group": Apex(lon=94.0, e_lon=0.7, lat=-2.7, e_lat=0.3, vel=301.0, e_vel=3.0),
+    # https://ui.adsabs.harvard.edu/abs/2016A%26A...594A...8P/abstract
+    "cmb": Apex(lon=263.99, e_lon=0.14, lat=48.26, e_lat=0.03, vel=370.06, e_vel=0.09),
+}
 
 
 def const(const_name: str) -> u.Quantity:
@@ -60,8 +80,53 @@ def equatorial_to_lonlat_deg(
 
 
 def equatorial_to_galactic_radians(ra: np.ndarray, dec: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    if len(ra) == 0:
+        empty = np.asarray([], dtype=float)
+        return empty, empty
     transformed = coords.SkyCoord(ra=ra * u.Unit("deg"), dec=dec * u.Unit("deg")).transform_to("galactic")
     return _quantity_values(transformed.spherical.lon, "rad"), _quantity_values(transformed.spherical.lat, "rad")
+
+
+def icrs_to_supergalactic_unit_vectors(ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
+    if len(ra_deg) == 0:
+        return np.zeros((0, 3), dtype=float)
+    transformed = coords.SkyCoord(ra=ra_deg * u.Unit("deg"), dec=dec_deg * u.Unit("deg")).transform_to("supergalactic")
+    lon = np.deg2rad(_quantity_values(transformed.spherical.lon, "deg"))
+    lat = np.deg2rad(_quantity_values(transformed.spherical.lat, "deg"))
+    xyz = np.column_stack(
+        [
+            np.cos(lat) * np.cos(lon),
+            np.cos(lat) * np.sin(lon),
+            np.sin(lat),
+        ]
+    )
+    norms = np.linalg.norm(xyz, axis=1, keepdims=True)
+    return xyz / norms
+
+
+def heliocentric_z_to_cmb_velocity_kms(ra_deg: np.ndarray, dec_deg: np.ndarray, z: np.ndarray) -> np.ndarray:
+    redshift = np.asarray(z, dtype=float)
+    if len(redshift) == 0:
+        return np.asarray([], dtype=float)
+    cz = redshift * to(const("c"), "km/s")
+    lon, lat = equatorial_to_galactic_radians(np.asarray(ra_deg, dtype=float), np.asarray(dec_deg, dtype=float))
+    apex = APEXES["cmb"]
+    zeros = np.zeros(redshift.shape, dtype=float)
+    velocity, _ = velocity_wr_apex(
+        cz,
+        lon,
+        lat,
+        apex.vel,
+        float(np.deg2rad(apex.lon)),
+        float(np.deg2rad(apex.lat)),
+        zeros,
+        zeros,
+        zeros,
+        0.0,
+        0.0,
+        0.0,
+    )
+    return velocity
 
 
 def _quantity_values(value: u.Quantity, unit: str) -> np.ndarray:

@@ -1,0 +1,162 @@
+import pathlib
+
+import numpy as np
+import requests
+
+from app.fieldapi import config as fieldapi_config
+from app.fieldapi.providers import interface as provider_interface
+from app.lib import astronomy
+from app.specs import fieldapi as spec
+
+DOWNLOAD_HEADERS = {
+    "User-Agent": "HyperLEDA-fieldapi",
+    "Referer": "https://projets.ip2i.in2p3.fr/cosmicflows/",
+}
+
+
+def download_grid(url: str, dest: pathlib.Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    partial = dest.with_name(dest.name + ".part")
+    try:
+        with requests.get(url, stream=True, timeout=120, headers=DOWNLOAD_HEADERS) as response:
+            response.raise_for_status()
+            with partial.open("wb") as file:
+                for chunk in response.iter_content(chunk_size=1024 * 1024):
+                    if chunk:
+                        file.write(chunk)
+        partial.replace(dest)
+    except Exception:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def load_velocity(path: pathlib.Path) -> np.ndarray:
+    with np.load(path) as grid:
+        if "v_mean" not in grid.files:
+            raise ValueError(f"{path} is missing v_mean")
+        velocity = np.asarray(grid["v_mean"], dtype=np.float64)
+    if velocity.ndim != 4 or velocity.shape[0] != 3 or len(set(velocity.shape[1:])) != 1:
+        raise ValueError(f"{path} v_mean has shape {velocity.shape}, expected (3, n, n, n)")
+    return velocity
+
+
+def distance_roots_mph(distances_mph: np.ndarray, residual: np.ndarray) -> list[list[float]]:
+    earlier = residual[:, :-1]
+    later = residual[:, 1:]
+    crossing = (earlier == 0.0) | (later == 0.0) | ((earlier * later) < 0.0)
+    d_max = float(distances_mph[-1])
+    roots: list[list[float]] = []
+    for row in range(residual.shape[0]):
+        found: list[float] = []
+        for index in np.flatnonzero(crossing[row]):
+            start = float(earlier[row, index])
+            end = float(later[row, index])
+            near = float(distances_mph[index])
+            far = float(distances_mph[index + 1])
+            if start == 0.0:
+                distance = near
+            elif start == end:
+                continue
+            else:
+                distance = near - start * (far - near) / (end - start)
+            if distance <= 0.0 or distance > d_max:
+                continue
+            if found and abs(found[-1] - distance) <= 1e-6:
+                continue
+            found.append(distance)
+        roots.append(found)
+    return roots
+
+
+def sample_cartesian(velocity: np.ndarray, positions_mph: np.ndarray, *, box: float) -> np.ndarray:
+    n = velocity.shape[1]
+    delta = box / n
+    origin = -0.5 * box + 0.5 * delta
+    index = np.clip((positions_mph - origin) / delta, 0.0, n - 1.000001)
+    lower = np.floor(index).astype(np.intp)
+    fraction = index - lower
+    x0, y0, z0 = lower[:, 0], lower[:, 1], lower[:, 2]
+    x1, y1, z1 = x0 + 1, y0 + 1, z0 + 1
+    fx, fy, fz = fraction[:, 0], fraction[:, 1], fraction[:, 2]
+    c000 = velocity[:, x0, y0, z0]
+    c100 = velocity[:, x1, y0, z0]
+    c010 = velocity[:, x0, y1, z0]
+    c110 = velocity[:, x1, y1, z0]
+    c001 = velocity[:, x0, y0, z1]
+    c101 = velocity[:, x1, y0, z1]
+    c011 = velocity[:, x0, y1, z1]
+    c111 = velocity[:, x1, y1, z1]
+    c00 = c000 * (1.0 - fx) + c100 * fx
+    c10 = c010 * (1.0 - fx) + c110 * fx
+    c01 = c001 * (1.0 - fx) + c101 * fx
+    c11 = c011 * (1.0 - fx) + c111 * fx
+    c0 = c00 * (1.0 - fy) + c10 * fy
+    c1 = c01 * (1.0 - fy) + c11 * fy
+    return (c0 * (1.0 - fz) + c1 * fz).T
+
+
+class CF4PPProvider(provider_interface.DistanceProvider):
+    def __init__(self, dataset: fieldapi_config.DatasetConfig, velocity: np.ndarray | None = None) -> None:
+        self.dataset = dataset
+        self._velocity = velocity
+        solver = dataset.solver or fieldapi_config.DistanceSolverConfig()
+        self._box = solver.box_mph
+        self._d_max = solver.d_max_mph
+        self._h = solver.h
+        self._n_steps = solver.n_steps
+
+    def prepare(self, data_dir: pathlib.Path) -> None:
+        if self.dataset.storage.base_url is None:
+            raise ValueError(f"dataset {self.dataset.id} is missing storage.base_url")
+        if len(self.dataset.storage.files) != 1:
+            raise ValueError(f"dataset {self.dataset.id} must configure exactly one grid file")
+
+        grid_dir = data_dir / self.dataset.storage.dir
+        grid_dir.mkdir(parents=True, exist_ok=True)
+        dest = grid_dir / self.dataset.storage.files[0]
+        url = f"{self.dataset.storage.base_url.rstrip('/')}/{self.dataset.storage.files[0]}"
+        if not dest.is_file():
+            download_grid(url, dest)
+        try:
+            self._velocity = load_velocity(dest)
+        except (OSError, ValueError):
+            download_grid(url, dest)
+            self._velocity = load_velocity(dest)
+
+    def calculate_distance(self, targets: list[spec.DistanceTarget]) -> list[list[float]]:
+        ra_deg = np.array([target.ra_deg for target in targets], dtype=np.float64)
+        dec_deg = np.array([target.dec_deg for target in targets], dtype=np.float64)
+        redshift = np.array([target.z for target in targets], dtype=np.float64)
+        velocity_kms = astronomy.heliocentric_z_to_cmb_velocity_kms(ra_deg, dec_deg, redshift)
+        return self.distances_for_cmb_velocity(ra_deg, dec_deg, velocity_kms)
+
+    def distances_for_cmb_velocity(
+        self,
+        ra_deg: np.ndarray,
+        dec_deg: np.ndarray,
+        velocity_kms: np.ndarray,
+    ) -> list[list[float]]:
+        if self._velocity is None:
+            raise RuntimeError("CF4++ provider is not prepared")
+        if len(ra_deg) == 0:
+            return []
+
+        nhat = astronomy.icrs_to_supergalactic_unit_vectors(ra_deg, dec_deg)
+        distances_mph = np.linspace(0.0, self._d_max, self._n_steps, dtype=np.float64)
+        residual = _model_velocity(distances_mph, nhat, self._velocity, box=self._box) - velocity_kms[:, None]
+        return [[distance / self._h for distance in roots] for roots in distance_roots_mph(distances_mph, residual)]
+
+
+def _model_velocity(
+    distances_mph: np.ndarray,
+    nhat: np.ndarray,
+    velocity: np.ndarray,
+    *,
+    box: float,
+) -> np.ndarray:
+    n_obj = nhat.shape[0]
+    n_d = distances_mph.shape[0]
+    positions = (distances_mph[None, :, None] * nhat[:, None, :]).reshape(n_obj * n_d, 3)
+    sampled = sample_cartesian(velocity, positions, box=box)
+    radial = np.einsum("ij,ij->i", sampled, np.repeat(nhat, n_d, axis=0))
+    return 100.0 * distances_mph[None, :] + radial.reshape(n_obj, n_d)

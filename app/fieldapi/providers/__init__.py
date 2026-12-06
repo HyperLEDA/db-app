@@ -1,3 +1,3 @@
-from app.fieldapi.providers import interface, registry, sfd
+from app.fieldapi.providers import cf4pp, interface, registry, sfd
 
-__all__ = ["interface", "registry", "sfd"]
+__all__ = ["cf4pp", "interface", "registry", "sfd"]

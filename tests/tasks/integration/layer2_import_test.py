@@ -44,6 +44,9 @@ class _ConstantEbv:
     def sample_sfd_ebv(self, coordinates: list[object]) -> list[float]:
         return [0.01 for _ in coordinates]
 
+    def calculate_cf4pp_distance(self, targets: list[object]) -> list[list[float]]:
+        return [[] for _ in targets]
+
 
 def _get_table(storage: postgres.PgStorage, table_name: str) -> int:
     bib_id = layer_seed.create_bibliography(storage, "123456", 2000, ["test"], "test")
