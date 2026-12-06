@@ -44,4 +44,3 @@ datasets:
         d_max_mph: 160.0
         h: 0.75
         n_steps: 800
-        sigma_v_nl_kms: 190.0

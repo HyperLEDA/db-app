@@ -146,7 +146,7 @@ def compute_cf4pp_distances(
             solution = group[0]
             if not math.isfinite(solution.distance_mpc) or solution.distance_mpc <= 0.0:
                 continue
-            if not math.isfinite(solution.e_distance_mpc) or solution.e_distance_mpc <= 0.0:
+            if not math.isfinite(solution.e_distance_mpc) or solution.e_distance_mpc < 0.0:
                 continue
             pgcs.append(pgc)
             distances.append(solution.distance_mpc)

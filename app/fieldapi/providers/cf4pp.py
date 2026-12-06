@@ -31,20 +31,12 @@ def download_grid(url: str, dest: pathlib.Path) -> None:
 
 
 def load_velocity(path: pathlib.Path) -> np.ndarray:
-    return _load_velocity_component(path, "v_mean")
-
-
-def load_velocity_std(path: pathlib.Path) -> np.ndarray:
-    return _load_velocity_component(path, "v_std")
-
-
-def _load_velocity_component(path: pathlib.Path, name: str) -> np.ndarray:
     with np.load(path) as grid:
-        if name not in grid.files:
-            raise ValueError(f"{path} is missing {name}")
-        velocity = np.asarray(grid[name], dtype=np.float64)
+        if "v_mean" not in grid.files:
+            raise ValueError(f"{path} is missing v_mean")
+        velocity = np.asarray(grid["v_mean"], dtype=np.float64)
     if velocity.ndim != 4 or velocity.shape[0] != 3 or len(set(velocity.shape[1:])) != 1:
-        raise ValueError(f"{path} {name} has shape {velocity.shape}, expected (3, n, n, n)")
+        raise ValueError(f"{path} v_mean has shape {velocity.shape}, expected (3, n, n, n)")
     return velocity
 
 
@@ -113,17 +105,14 @@ class CF4PPProvider(provider_interface.DistanceProvider):
         self,
         dataset: fieldapi_config.DatasetConfig,
         velocity: np.ndarray | None = None,
-        velocity_std: np.ndarray | None = None,
     ) -> None:
         self.dataset = dataset
         self._velocity = velocity
-        self._velocity_std = velocity_std
         solver = dataset.solver or fieldapi_config.DistanceSolverConfig()
         self._box = solver.box_mph
         self._d_max = solver.d_max_mph
         self._h = solver.h
         self._n_steps = solver.n_steps
-        self._sigma_v_nl = solver.sigma_v_nl_kms
 
     def prepare(self, data_dir: pathlib.Path) -> None:
         if self.dataset.storage.base_url is None:
@@ -138,18 +127,10 @@ class CF4PPProvider(provider_interface.DistanceProvider):
         if not dest.is_file():
             download_grid(url, dest)
         try:
-            self._load_grids(dest)
+            self._velocity = load_velocity(dest)
         except (OSError, ValueError):
             download_grid(url, dest)
-            self._load_grids(dest)
-
-    def _load_grids(self, dest: pathlib.Path) -> None:
-        velocity = load_velocity(dest)
-        velocity_std = load_velocity_std(dest)
-        if velocity.shape != velocity_std.shape:
-            raise ValueError(f"{dest} v_mean shape {velocity.shape} does not match v_std shape {velocity_std.shape}")
-        self._velocity = velocity
-        self._velocity_std = velocity_std
+            self._velocity = load_velocity(dest)
 
     def calculate_distance(self, targets: list[spec.DistanceTarget]) -> list[list[spec.DistanceSolution]]:
         ra_deg = np.array([target.ra_deg for target in targets], dtype=np.float64)
@@ -187,8 +168,6 @@ class CF4PPProvider(provider_interface.DistanceProvider):
         if total == 0:
             return [[] for _ in roots]
 
-        positions = np.empty((total, 3), dtype=np.float64)
-        directions = np.empty((total, 3), dtype=np.float64)
         distance_mph = np.empty(total, dtype=np.float64)
         slopes = np.empty(total, dtype=np.float64)
         sigma_obs = np.empty(total, dtype=np.float64)
@@ -197,20 +176,14 @@ class CF4PPProvider(provider_interface.DistanceProvider):
             count = len(found)
             if count == 0:
                 continue
-            directions[cursor : cursor + count] = nhat[index]
             sigma_obs[cursor : cursor + count] = sigma_v_obs_kms[index]
             for offset, (distance, slope) in enumerate(found):
                 distance_mph[cursor + offset] = distance
                 slopes[cursor + offset] = slope
-                positions[cursor + offset] = distance * nhat[index]
             cursor += count
 
-        velocity_std = self._velocity_std if self._velocity_std is not None else np.zeros_like(self._velocity)
-        sampled = sample_cartesian(velocity_std, positions, box=self._box)
-        sigma_grid = np.sqrt(np.sum((directions * sampled) ** 2, axis=1))
-        sigma_tot = np.sqrt(sigma_obs**2 + sigma_grid**2 + self._sigma_v_nl**2)
         slope_per_mpc = np.maximum(np.abs(slopes) * self._h, _MIN_SLOPE_KMS_PER_MPC)
-        e_distance = sigma_tot / slope_per_mpc
+        e_distance = sigma_obs / slope_per_mpc
         distance_mpc = distance_mph / self._h
 
         solutions: list[list[spec.DistanceSolution]] = []
