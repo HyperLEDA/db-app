@@ -117,17 +117,30 @@ def compute_cf4pp_distances(
     errors: list[float] = []
     for start in range(0, len(inputs), _CF4PP_BATCH):
         chunk = inputs[start : start + _CF4PP_BATCH]
-        targets = [
-            fieldapi_spec.DistanceTarget(
-                ra_deg=float(ra),
-                dec_deg=float(dec),
-                z=float(cz) / c_kms,
-                e_z=float(e_cz) / c_kms,
+        targets: list[fieldapi_spec.DistanceTarget] = []
+        target_pgcs: list[int] = []
+        for pgc, ra, dec, cz, e_cz in zip(
+            chunk["pgc"], chunk["ra"], chunk["dec"], chunk["cz"], chunk["e_cz"], strict=True
+        ):
+            z = float(cz) / c_kms
+            e_z = float(e_cz) / c_kms
+            if not math.isfinite(z) or not math.isfinite(e_z) or e_z < 0.0 or e_z >= 10.0:
+                continue
+            if z <= -0.1 or z >= 10.0:
+                continue
+            targets.append(
+                fieldapi_spec.DistanceTarget(
+                    ra_deg=float(ra),
+                    dec_deg=float(dec),
+                    z=z,
+                    e_z=e_z,
+                )
             )
-            for ra, dec, cz, e_cz in zip(chunk["ra"], chunk["dec"], chunk["cz"], chunk["e_cz"], strict=True)
-        ]
+            target_pgcs.append(int(pgc))
+        if not targets:
+            continue
         solutions = fieldapi_client.calculate_cf4pp_distance(targets)
-        for pgc, group in zip(chunk["pgc"], solutions, strict=True):
+        for pgc, group in zip(target_pgcs, solutions, strict=True):
             if len(group) != 1:
                 continue
             solution = group[0]
@@ -135,7 +148,7 @@ def compute_cf4pp_distances(
                 continue
             if not math.isfinite(solution.e_distance_mpc) or solution.e_distance_mpc <= 0.0:
                 continue
-            pgcs.append(int(pgc))
+            pgcs.append(pgc)
             distances.append(solution.distance_mpc)
             errors.append(solution.e_distance_mpc)
 
