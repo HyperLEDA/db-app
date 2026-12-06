@@ -25,3 +25,22 @@ datasets:
         files:
           - SFD_dust_4096_ngp.fits
           - SFD_dust_4096_sgp.fits
+    - id: cf4pp
+      provider: cf4pp
+      name: CF4++
+      version: "2026"
+      dimensions: 3
+      quantity: peculiar_velocity
+      unit: km/s
+      description: CF4++ HMC peculiar velocity field reconstruction (r < 160 Mpc/h)
+      bibcode: "2025A&A...701A.187C"
+      storage:
+        dir: cf4pp
+        base_url: https://projets.ip2i.in2p3.fr/cosmicflows
+        files:
+          - new_CF4pp_mean_std_grids.npz
+      solver:
+        box_mph: 959.0
+        d_max_mph: 160.0
+        h: 0.75
+        n_steps: 800

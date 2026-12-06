@@ -9,6 +9,14 @@ from app.specs import fieldapi as spec
 class DatasetStorageConfig(pydantic.BaseModel):
     dir: str
     files: list[str] = pydantic.Field(min_length=1)
+    base_url: str | None = None
+
+
+class DistanceSolverConfig(pydantic.BaseModel):
+    box_mph: float = 959.0
+    d_max_mph: float = 160.0
+    h: float = 0.75
+    n_steps: int = pydantic.Field(default=800, ge=2)
 
 
 class DatasetConfig(pydantic.BaseModel):
@@ -16,12 +24,13 @@ class DatasetConfig(pydantic.BaseModel):
     provider: str
     name: str
     version: str
-    dimensions: Literal[2] = 2
+    dimensions: Literal[2, 3] = 2
     quantity: str
     unit: str
     description: str
     bibcode: str
     storage: DatasetStorageConfig
+    solver: DistanceSolverConfig | None = None
 
     def to_dataset_info(self) -> spec.DatasetInfo:
         return spec.DatasetInfo(

@@ -2,7 +2,7 @@ from typing import final
 
 from app.catalogs import layer2
 from app.dataapi import repository
-from app.dataapi.domain import parameterized_query, reddening
+from app.dataapi.domain import distance, parameterized_query, reddening
 from app.dataapi.presentation import interface
 from app.lib.tap import types as tap_types
 from app.lib.web import errors
@@ -50,6 +50,7 @@ class Actions(interface.Actions):
     ) -> None:
         self.repo = repo
         self.reddening = reddening.Reddening(repo, fieldapi_client)
+        self.distance = distance.Distance(fieldapi_client)
         self.parameterized_query_manager = parameterized_query.ParameterizedQueryManager(repo, ENABLED_CATALOGS)
 
     def query_simple(self, query: spec.QuerySimpleRequest) -> spec.QuerySimpleResponse:
@@ -121,3 +122,6 @@ class Actions(interface.Actions):
 
     def list_reddening_references(self) -> spec.ListReddeningReferencesResponse:
         return self.reddening.list_references()
+
+    def calculate_distance(self, request: spec.CalculateDistanceRequest) -> spec.CalculateDistanceResponse:
+        return spec.CalculateDistanceResponse(results=self.distance.calculate(request.targets))

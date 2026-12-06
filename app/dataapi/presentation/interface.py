@@ -23,3 +23,7 @@ class Actions(abc.ABC):
     @abc.abstractmethod
     def list_reddening_references(self) -> spec.ListReddeningReferencesResponse:
         pass
+
+    @abc.abstractmethod
+    def calculate_distance(self, request: spec.CalculateDistanceRequest) -> spec.CalculateDistanceResponse:
+        pass

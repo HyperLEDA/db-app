@@ -11,12 +11,16 @@ __all__ = [
     "AbsoluteVelocity",
     "AbsoluteVelocityUnits",
     "AdditionalDesignation",
+    "CalculateDistanceRequest",
+    "CalculateDistanceResponse",
     "CalculateReddeningRequest",
     "CalculateReddeningResponse",
     "Catalogs",
     "CoordinateUnits",
     "Coordinates",
     "Designation",
+    "DistanceAtTarget",
+    "DistanceQueryTarget",
     "EquatorialCoordinates",
     "EquatorialCoordinatesUnits",
     "GalacticCoordinates",
@@ -404,3 +408,20 @@ class ReddeningPhotometricSystem(pydantic.BaseModel):
 
 class ListReddeningReferencesResponse(pydantic.BaseModel):
     systems: list[ReddeningPhotometricSystem]
+
+
+class DistanceQueryTarget(pydantic.BaseModel):
+    coordinate: J2000Coordinate
+    z: float = pydantic.Field(gt=-0.1, lt=10.0)
+
+
+class CalculateDistanceRequest(pydantic.BaseModel):
+    targets: list[DistanceQueryTarget] = pydantic.Field(min_length=1, max_length=10_000)
+
+
+class DistanceAtTarget(pydantic.BaseModel):
+    distances_mpc: list[float]
+
+
+class CalculateDistanceResponse(pydantic.BaseModel):
+    results: list[DistanceAtTarget]

@@ -1,5 +1,4 @@
 import datetime
-from dataclasses import dataclass
 from typing import Any, final
 
 import numpy as np
@@ -11,24 +10,8 @@ from app.catalogs import layer2
 from app.lib import astronomy
 from app.tasks import layer2_common, logging
 
-
-@dataclass(frozen=True)
-class Apex:
-    lon: float
-    e_lon: float
-    lat: float
-    e_lat: float
-    vel: float
-    e_vel: float
-
-
-APEXES: dict[str, Apex] = {
-    "heliocentric": Apex(lon=0.0, e_lon=0.0, lat=0.0, e_lat=0.0, vel=0.0, e_vel=0.0),
-    # https://ui.adsabs.harvard.edu/abs/2025A%26A...698A.178M/abstract
-    "local_group": Apex(lon=94.0, e_lon=0.7, lat=-2.7, e_lat=0.3, vel=301.0, e_vel=3.0),
-    # https://ui.adsabs.harvard.edu/abs/2016A%26A...594A...8P/abstract
-    "cmb": Apex(lon=263.99, e_lon=0.14, lat=48.26, e_lat=0.03, vel=370.06, e_vel=0.09),
-}
+Apex = astronomy.Apex
+APEXES = astronomy.APEXES
 
 
 def aggregate_redshift(tbl: table.QTable) -> table.QTable:

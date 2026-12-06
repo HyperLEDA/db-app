@@ -2,6 +2,7 @@ import pathlib
 from collections.abc import Callable
 
 from app.fieldapi import config as fieldapi_config
+from app.fieldapi.providers import cf4pp as cf4pp_provider
 from app.fieldapi.providers import interface as provider_interface
 from app.fieldapi.providers import sfd as sfd_provider
 from app.lib.web import errors
@@ -11,6 +12,7 @@ ProviderFactory = Callable[[fieldapi_config.DatasetConfig], provider_interface.D
 
 PROVIDER_FACTORIES: dict[str, ProviderFactory] = {
     "sfd": sfd_provider.SFDProvider,
+    "cf4pp": cf4pp_provider.CF4PPProvider,
 }
 
 
@@ -48,7 +50,19 @@ class DatasetRegistry:
         return [self._metadata[dataset_id] for dataset_id in sorted(self._metadata)]
 
     def sample(self, dataset_id: str, coordinates: list[spec.SkyCoordinate]) -> list[float]:
+        provider = self._provider(dataset_id)
+        if not isinstance(provider, provider_interface.SampleProvider):
+            raise errors.NotFoundError("dataset", dataset_id)
+        return provider.sample(coordinates)
+
+    def calculate_distance(self, dataset_id: str, targets: list[spec.DistanceTarget]) -> list[list[float]]:
+        provider = self._provider(dataset_id)
+        if not isinstance(provider, provider_interface.DistanceProvider):
+            raise errors.NotFoundError("dataset", dataset_id)
+        return provider.calculate_distance(targets)
+
+    def _provider(self, dataset_id: str) -> provider_interface.DatasetProvider:
         provider = self._providers.get(dataset_id)
         if provider is None:
             raise errors.NotFoundError("dataset", dataset_id)
-        return provider.sample(coordinates)
+        return provider
