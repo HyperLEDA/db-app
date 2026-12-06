@@ -12,6 +12,7 @@ RAW_CATALOGS = [
     layer2.Catalog.GEOMETRY,
     layer2.Catalog.PHOTOMETRY,
     layer2.Catalog.CORRECTED_PHOTOMETRY,
+    layer2.Catalog.DISTANCE,
 ]
 
 

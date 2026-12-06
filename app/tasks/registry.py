@@ -6,6 +6,7 @@ from app.tasks import (
     interface,
     layer2_import,
     layer2_import_corrected_photometry,
+    layer2_import_distance,
     layer2_import_geometry,
     layer2_import_morphology,
     layer2_import_objects,
@@ -23,6 +24,7 @@ tasks: list[type[interface.Task]] = [
     layer2_import_photometry.Layer2ImportPhotometryTask,
     layer2_import_corrected_photometry.Layer2ImportCorrectedPhotometryTask,
     layer2_import_redshift.Layer2ImportRedshiftTask,
+    layer2_import_distance.Layer2ImportDistanceTask,
     layer2_orphan_cleanup.Layer2OrphanCleanupTask,
     refresh_table_stats.RefreshTableStatsTask,
 ]

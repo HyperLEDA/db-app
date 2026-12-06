@@ -12,7 +12,9 @@ class FieldAPIClient(abc.ABC):
         pass
 
     @abc.abstractmethod
-    def calculate_cf4pp_distance(self, targets: list[fieldapi_spec.DistanceTarget]) -> list[list[float]]:
+    def calculate_cf4pp_distance(
+        self, targets: list[fieldapi_spec.DistanceTarget]
+    ) -> list[list[fieldapi_spec.DistanceSolution]]:
         pass
 
 
@@ -28,12 +30,14 @@ class RequestsFieldAPIClient(FieldAPIClient):
         )
         return fieldapi_spec.SampleResponse.model_validate(payload).values
 
-    def calculate_cf4pp_distance(self, targets: list[fieldapi_spec.DistanceTarget]) -> list[list[float]]:
+    def calculate_cf4pp_distance(
+        self, targets: list[fieldapi_spec.DistanceTarget]
+    ) -> list[list[fieldapi_spec.DistanceSolution]]:
         payload = self._post(
             "/api/v1/distance",
             fieldapi_spec.DistanceRequest(dataset="cf4pp", targets=targets).model_dump(),
         )
-        return fieldapi_spec.DistanceResponse.model_validate(payload).distances_mpc
+        return fieldapi_spec.DistanceResponse.model_validate(payload).solutions
 
     def _post(self, path: str, body: object) -> object:
         if self._base_url is None:

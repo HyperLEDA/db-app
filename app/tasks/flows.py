@@ -27,6 +27,7 @@ _tracer = trace.get_tracer("tasks")
 LAYER2_TASK_NAMES: tuple[str, ...] = (
     "layer2-import",
     "layer2-import-redshift",
+    "layer2-import-distance",
     "layer2-import-morphology",
     "layer2-import-geometry",
     "layer2-import-objects",
@@ -172,6 +173,23 @@ def layer2_import_redshift(
 ) -> None:
     run_task(
         "layer2-import-redshift",
+        batch_size=params.batch_size,
+        dry_run=params.dry_run,
+        since=params.since,
+        cleanup_orphans=params.cleanup_orphans,
+    )
+
+
+@flow(
+    log_prints=False,
+    name="Layer 2 import — distance",
+    description="Compiles redshift-independent distances and CF4++ redshift distances into layer 2.",
+)
+def layer2_import_distance(
+    params: Layer2CatalogTaskParams = DEFAULT_LAYER2_CATALOG_TASK_PARAMS,
+) -> None:
+    run_task(
+        "layer2-import-distance",
         batch_size=params.batch_size,
         dry_run=params.dry_run,
         since=params.since,
@@ -367,6 +385,7 @@ for _catalog in layer1.Catalog:
 FLOWS_BY_NAME: dict[str, Flow] = {
     "layer2-import": layer2_import,
     "layer2-import-redshift": layer2_import_redshift,
+    "layer2-import-distance": layer2_import_distance,
     "layer2-import-morphology": layer2_import_morphology,
     "layer2-import-geometry": layer2_import_geometry,
     "layer2-import-objects": layer2_import_objects,

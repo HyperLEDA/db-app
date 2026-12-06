@@ -13,6 +13,7 @@ __all__ = [
     "AdditionalDesignation",
     "CalculateDistanceRequest",
     "CalculateDistanceResponse",
+    "CalculatedDistanceSolution",
     "CalculateReddeningRequest",
     "CalculateReddeningResponse",
     "Catalogs",
@@ -20,7 +21,9 @@ __all__ = [
     "Coordinates",
     "Designation",
     "DistanceAtTarget",
+    "DistanceMeasurement",
     "DistanceQueryTarget",
+    "DistanceUnits",
     "EquatorialCoordinates",
     "EquatorialCoordinatesUnits",
     "GalacticCoordinates",
@@ -155,6 +158,13 @@ class Geometry(pydantic.BaseModel):
     pa_re: float | None = None
 
 
+class DistanceMeasurement(pydantic.BaseModel):
+    method: str
+    indicator: str
+    d: float
+    e_d: float
+
+
 class Catalogs(pydantic.BaseModel):
     designation: Designation | None = None
     additional_designations: list[AdditionalDesignation] | None = None
@@ -167,6 +177,7 @@ class Catalogs(pydantic.BaseModel):
     notes: list[NoteEntry] | None = None
     photometry: list[PhotometryTotalMeasurement] | None = None
     corrected_photometry: list[PhotometryTotalMeasurement] | None = None
+    distance: list[DistanceMeasurement] | None = None
 
 
 class PGCObject(pydantic.BaseModel):
@@ -206,9 +217,15 @@ class AbsoluteVelocityUnits(pydantic.BaseModel):
     e_v: str
 
 
+class DistanceUnits(pydantic.BaseModel):
+    d: str
+    e_d: str
+
+
 class Units(pydantic.BaseModel):
     coordinates: CoordinateUnits
     corrected_cz: dict[str, AbsoluteVelocityUnits]
+    distance: DistanceUnits
 
 
 class Schema(pydantic.BaseModel):
@@ -325,7 +342,8 @@ class QuerySimpleRequest(pydantic.BaseModel):
     catalogs: list[str] | None = pydantic.Field(
         default=None,
         description=(
-            "Catalogs to include in the response (e.g. designation, icrs, redshift, nature, morphology, geometry). "
+            "Catalogs to include in the response "
+            "(e.g. designation, icrs, redshift, nature, morphology, geometry, distance). "
             "If omitted, default set of catalogs is returned."
         ),
     )
@@ -413,14 +431,20 @@ class ListReddeningReferencesResponse(pydantic.BaseModel):
 class DistanceQueryTarget(pydantic.BaseModel):
     coordinate: J2000Coordinate
     z: float = pydantic.Field(gt=-0.1, lt=10.0)
+    e_z: float = pydantic.Field(default=0.0, ge=0.0, lt=10.0)
 
 
 class CalculateDistanceRequest(pydantic.BaseModel):
     targets: list[DistanceQueryTarget] = pydantic.Field(min_length=1, max_length=10_000)
 
 
+class CalculatedDistanceSolution(pydantic.BaseModel):
+    distance_mpc: float
+    e_distance_mpc: float
+
+
 class DistanceAtTarget(pydantic.BaseModel):
-    distances_mpc: list[float]
+    solutions: list[CalculatedDistanceSolution]
 
 
 class CalculateDistanceResponse(pydantic.BaseModel):

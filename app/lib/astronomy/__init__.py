@@ -105,28 +105,44 @@ def icrs_to_supergalactic_unit_vectors(ra_deg: np.ndarray, dec_deg: np.ndarray) 
 
 
 def heliocentric_z_to_cmb_velocity_kms(ra_deg: np.ndarray, dec_deg: np.ndarray, z: np.ndarray) -> np.ndarray:
+    velocity, _ = heliocentric_z_to_cmb_velocity_with_error_kms(
+        ra_deg,
+        dec_deg,
+        z,
+        np.zeros(np.shape(z), dtype=float),
+    )
+    return velocity
+
+
+def heliocentric_z_to_cmb_velocity_with_error_kms(
+    ra_deg: np.ndarray,
+    dec_deg: np.ndarray,
+    z: np.ndarray,
+    e_z: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
     redshift = np.asarray(z, dtype=float)
+    redshift_error = np.asarray(e_z, dtype=float)
     if len(redshift) == 0:
-        return np.asarray([], dtype=float)
-    cz = redshift * to(const("c"), "km/s")
+        empty = np.asarray([], dtype=float)
+        return empty, empty
+    c_kms = to(const("c"), "km/s")
     lon, lat = equatorial_to_galactic_radians(np.asarray(ra_deg, dtype=float), np.asarray(dec_deg, dtype=float))
     apex = APEXES["cmb"]
     zeros = np.zeros(redshift.shape, dtype=float)
-    velocity, _ = velocity_wr_apex(
-        cz,
+    return velocity_wr_apex(
+        redshift * c_kms,
         lon,
         lat,
         apex.vel,
         float(np.deg2rad(apex.lon)),
         float(np.deg2rad(apex.lat)),
-        zeros,
+        redshift_error * c_kms,
         zeros,
         zeros,
         0.0,
         0.0,
         0.0,
     )
-    return velocity
 
 
 def _quantity_values(value: u.Quantity, unit: str) -> np.ndarray:

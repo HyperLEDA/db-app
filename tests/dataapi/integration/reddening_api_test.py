@@ -20,7 +20,9 @@ class _MockFieldAPIClient(fieldapi_spec.FieldAPIClient):
     def sample_sfd_ebv(self, coordinates: list[fieldapi_spec.SkyCoordinate]) -> list[float]:
         return [0.03, 0.12][: len(coordinates)]
 
-    def calculate_cf4pp_distance(self, targets: list[fieldapi_spec.DistanceTarget]) -> list[list[float]]:
+    def calculate_cf4pp_distance(
+        self, targets: list[fieldapi_spec.DistanceTarget]
+    ) -> list[list[fieldapi_spec.DistanceSolution]]:
         return [[] for _ in targets]
 
 
@@ -148,19 +150,20 @@ def test_fieldapi_client_uses_fieldapi_specs() -> None:
 
 def test_fieldapi_client_posts_cf4pp_distance() -> None:
     response = mock.MagicMock()
-    response.json.return_value = {"data": {"distances_mpc": [[15.8]]}}
+    response.json.return_value = {"data": {"solutions": [[{"distance_mpc": 15.8, "e_distance_mpc": 1.1}]]}}
     with mock.patch("requests.post", return_value=response) as post:
         client = fieldapi_spec.RequestsFieldAPIClient("http://fieldapi:8082")
         distances = client.calculate_cf4pp_distance(
             [fieldapi_spec.DistanceTarget(ra_deg=171.14496, dec_deg=12.67395, z=0.00382)]
         )
 
-        assert distances == [[15.8]]
+        assert distances[0][0].distance_mpc == 15.8
+        assert distances[0][0].e_distance_mpc == 1.1
         post.assert_called_once_with(
             "http://fieldapi:8082/api/v1/distance",
             json={
                 "dataset": "cf4pp",
-                "targets": [{"ra_deg": 171.14496, "dec_deg": 12.67395, "z": 0.00382}],
+                "targets": [{"ra_deg": 171.14496, "dec_deg": 12.67395, "z": 0.00382, "e_z": 0.0}],
             },
             timeout=10.0,
         )

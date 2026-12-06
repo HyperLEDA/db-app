@@ -15,6 +15,7 @@ CATALOGS_FOR_PGC_QUERY = [
     layer2.Catalog.GEOMETRY,
     layer2.Catalog.NOTE,
     layer2.Catalog.PHOTOMETRY,
+    layer2.Catalog.DISTANCE,
 ]
 
 
