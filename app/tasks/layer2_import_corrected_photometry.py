@@ -61,7 +61,7 @@ def correct_photometry(tbl: table.QTable) -> table.QTable:
     t = _as_float(tbl["t"])
     a25 = _as_float(tbl["a25"])
     b25 = _as_float(tbl["b25"])
-    ai_b = np.zeros(len(tbl), dtype=float)
+    ai_b = np.full(len(tbl), np.nan, dtype=float)
     for index in np.flatnonzero(keep):
         ai = bottinelli_ai(
             None if not np.isfinite(t[index]) else float(t[index]),
@@ -70,6 +70,10 @@ def correct_photometry(tbl: table.QTable) -> table.QTable:
         )
         if ai is not None:
             ai_b[index] = ai
+
+    keep &= np.isfinite(ai_b)
+    if not np.any(keep):
+        return table.QTable(_EMPTY)
 
     corrected = mag - a_ebv * ebv - ai_b * a_ebv / LANDOLT_B_A_EBV
     e_mag = _as_float(tbl["e_mag"])

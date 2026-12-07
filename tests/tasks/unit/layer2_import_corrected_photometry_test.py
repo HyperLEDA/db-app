@@ -66,7 +66,7 @@ def test_correct_photometry_scales_internal_extinction() -> None:
     assert float(corrected["e_mag"][0]) == pytest.approx(0.05)
 
 
-def test_correct_photometry_skips_missing_coefficient_and_keeps_galactic_only() -> None:
+def test_correct_photometry_skips_missing_coefficient_or_internal() -> None:
     rows = table.QTable(
         {
             "pgc": [1, 1],
@@ -81,8 +81,7 @@ def test_correct_photometry_skips_missing_coefficient_and_keeps_galactic_only() 
         }
     )
     corrected = layer2_import_corrected_photometry.correct_photometry(rows)
-    assert list(corrected["band"]) == ["g"]
-    assert float(corrected["mag"][0]) == pytest.approx(12.0 - 3.303 * 0.2)
+    assert len(corrected) == 0
 
 
 def test_correct_photometry_empty() -> None:
@@ -99,12 +98,23 @@ def test_correct_photometry_skips_unphysical_corrected_mag() -> None:
             "mag": [22.770195, 17.013554],
             "e_mag": [0.29123423, 0.01606007],
             "ebv": [15.513574, 15.513574],
-            "t": [float("nan"), float("nan")],
-            "a25": [float("nan"), float("nan")],
-            "b25": [float("nan"), float("nan")],
+            "t": [5.0, 5.0],
+            "a25": [20.0, 20.0],
+            "b25": [10.0, 10.0],
             "a_ebv": [4.239, 1.263],
         }
     )
     corrected = layer2_import_corrected_photometry.correct_photometry(rows)
     assert list(corrected["band"]) == ["z"]
-    assert float(corrected["mag"][0]) == pytest.approx(17.013554 - 1.263 * 15.513574)
+    ai_b = layer2_import_corrected_photometry.bottinelli_ai(5.0, 20.0, 10.0)
+    assert ai_b is not None
+    assert float(corrected["mag"][0]) == pytest.approx(
+        17.013554 - 1.263 * 15.513574 - ai_b * 1.263 / layer2_import_corrected_photometry.LANDOLT_B_A_EBV
+    )
+
+
+def test_correct_photometry_allows_zero_internal_for_early_type() -> None:
+    corrected = layer2_import_corrected_photometry.correct_photometry(
+        _row(mag=14.0, ebv=0.2, a_ebv=1.813, t=-5.1, a25=20.0, b25=10.0)
+    )
+    assert float(corrected["mag"][0]) == pytest.approx(14.0 - 1.813 * 0.2)

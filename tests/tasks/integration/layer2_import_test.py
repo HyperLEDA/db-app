@@ -308,7 +308,7 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
         "WHERE pgc IN (8810, 8811, 8812) ORDER BY pgc, band"
     )
     by_key = {(int(row["pgc"]), str(row["band"])): row for row in rows}
-    assert set(by_key) == {(8810, "g"), (8811, "g")}
+    assert set(by_key) == {(8810, "g")}
     a_ebv = float(
         storage.query_one(
             "SELECT a_ebv FROM photometry.reddening WHERE photsys = 'SDSS' AND filter = 'g' AND r_v = '3.1'"
@@ -320,7 +320,6 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
         15.0 - a_ebv * 0.1 - ai_b * a_ebv / layer2_import_corrected_photometry.LANDOLT_B_A_EBV
     )
     assert float(by_key[8810, "g"]["e_mag"]) == pytest.approx(0.05)
-    assert float(by_key[8811, "g"]["mag"]) == pytest.approx(12.0 - a_ebv * 0.2)
 
 
 def test_import_all_catalogs_streams_records(
