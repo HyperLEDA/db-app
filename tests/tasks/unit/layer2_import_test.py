@@ -6,6 +6,7 @@ import structlog
 from astropy import table
 from astropy import units as u
 
+from app.lib.physics import velocity as phys
 from app.tasks import (
     interface,
     layer2_common,
@@ -362,8 +363,17 @@ def _velocity_inputs() -> tuple[table.QTable, table.QTable]:
     return agg, icrs
 
 
-def _zero_apexes(*names: str) -> dict[str, layer2_import_redshift.Apex]:
-    apex = layer2_import_redshift.Apex(lon=0.0, e_lon=0.0, lat=0.0, e_lat=0.0, vel=0.0, e_vel=0.0)
+def _zero_apexes(*names: str) -> dict[str, phys.Apex]:
+    deg = u.Unit("deg")
+    kms = u.Unit("km/s")
+    apex = phys.Apex(
+        lon=0.0 * deg,
+        e_lon=0.0 * deg,
+        lat=0.0 * deg,
+        e_lat=0.0 * deg,
+        vel=0.0 * kms,
+        e_vel=0.0 * kms,
+    )
     return dict.fromkeys(names, apex)
 
 
