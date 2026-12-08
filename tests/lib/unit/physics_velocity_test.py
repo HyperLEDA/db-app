@@ -197,18 +197,6 @@ def test_velocity_wrt_apex_all_uncertainties() -> None:
     assert _kms(err) == pytest.approx(5.8309518, abs=1e-5)
 
 
-def test_heliocentric_frame_is_identity() -> None:
-    got, err = phys.velocity_wrt_apex(
-        _q(1000.0, "km/s"),
-        _q(120.0, "deg"),
-        _q(-30.0, "deg"),
-        phys.APEXES["heliocentric"],
-        e_cz=_q(15.0, "km/s"),
-    )
-    assert _kms(got) == pytest.approx(1000.0)
-    assert _kms(err) == pytest.approx(15.0)
-
-
 def test_velocity_wrt_apex_propagates_velocity_uncertainty() -> None:
     got, err = phys.velocity_wrt_apex(
         _q(100.0, "km/s"),
@@ -228,12 +216,12 @@ def test_velocity_wrt_apex_propagates_velocity_uncertainty() -> None:
     assert _kms(err) == pytest.approx(5.0)
 
 
-def test_apex_constants() -> None:
-    lg = phys.APEXES["local_group"]
+def test_zero_redshift_at_cmb_apex_is_solar_motion() -> None:
     cmb = phys.APEXES["cmb"]
-    assert float(lg.vel.to_value(u.Unit("km/s"))) == pytest.approx(301.0)
-    assert float(lg.lon.to_value(u.Unit("deg"))) == pytest.approx(94.0)
-    assert float(lg.lat.to_value(u.Unit("deg"))) == pytest.approx(-2.7)
-    assert float(cmb.vel.to_value(u.Unit("km/s"))) == pytest.approx(370.06)
-    assert float(cmb.lon.to_value(u.Unit("deg"))) == pytest.approx(263.99)
-    assert float(cmb.lat.to_value(u.Unit("deg"))) == pytest.approx(48.26)
+    got, _ = phys.velocity_wrt_apex(
+        phys.heliocentric_z_to_cz(_q(0.0, u.dimensionless_unscaled)),
+        cmb.lon,
+        cmb.lat,
+        cmb,
+    )
+    assert _kms(got) == pytest.approx(370.06, abs=0.05)

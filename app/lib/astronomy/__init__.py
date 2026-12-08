@@ -86,53 +86,5 @@ def icrs_to_supergalactic_unit_vectors(ra_deg: np.ndarray, dec_deg: np.ndarray) 
     return xyz / norms
 
 
-def heliocentric_z_to_cmb_velocity_kms(ra_deg: np.ndarray, dec_deg: np.ndarray, z: np.ndarray) -> np.ndarray:
-    velocity, _ = heliocentric_z_to_cmb_velocity_with_error_kms(
-        ra_deg,
-        dec_deg,
-        z,
-        np.zeros(np.shape(z), dtype=float),
-    )
-    return velocity
-
-
-def heliocentric_z_to_cmb_velocity_with_error_kms(
-    ra_deg: np.ndarray,
-    dec_deg: np.ndarray,
-    z: np.ndarray,
-    e_z: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    redshift = np.asarray(z, dtype=float)
-    redshift_error = np.asarray(e_z, dtype=float)
-    if len(redshift) == 0:
-        empty = np.asarray([], dtype=float)
-        return empty, empty
-    lon, lat = equatorial_to_galactic_radians(np.asarray(ra_deg, dtype=float), np.asarray(dec_deg, dtype=float))
-    zeros = np.zeros(redshift.shape, dtype=float)
-    cmb = phys.APEXES["cmb"]
-    # CF4++ propagates redshift measurement error only; apex-parameter errors are zeroed.
-    apex = phys.Apex(
-        lon=cmb.lon,
-        lat=cmb.lat,
-        vel=cmb.vel,
-        e_lon=0.0 * u.Unit("deg"),
-        e_lat=0.0 * u.Unit("deg"),
-        e_vel=0.0 * u.Unit("km/s"),
-    )
-    velocity, error = phys.velocity_wrt_apex(
-        phys.heliocentric_z_to_cz(u.Quantity(redshift, u.dimensionless_unscaled)),
-        u.Quantity(lon, u.Unit("rad")),
-        u.Quantity(lat, u.Unit("rad")),
-        apex,
-        e_cz=phys.heliocentric_z_to_cz(u.Quantity(redshift_error, u.dimensionless_unscaled)),
-        e_lon=u.Quantity(zeros, u.Unit("rad")),
-        e_lat=u.Quantity(zeros, u.Unit("rad")),
-    )
-    return (
-        np.asarray(velocity.to_value(u.Unit("km/s")), dtype=float),
-        np.asarray(error.to_value(u.Unit("km/s")), dtype=float),
-    )
-
-
 def _quantity_values(value: u.Quantity, unit: str) -> np.ndarray:
     return np.asarray(value.to(u.Unit(unit)).value, dtype=float)

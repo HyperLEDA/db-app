@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
 from astropy import units as u
-from astropy.coordinates import SkyCoord
 
 from app.lib import astronomy
 
@@ -14,17 +13,6 @@ def test_to_dimensionless_quantity() -> None:
 def test_parse_coordinate_epoch_invalid() -> None:
     with pytest.raises(ValueError, match="Invalid coordinate epoch"):
         astronomy.parse_coordinate_epoch("not-an-epoch")
-
-
-def test_heliocentric_z_to_cmb_velocity_at_apex() -> None:
-    galactic = SkyCoord(l=263.99 * u.Unit("deg"), b=48.26 * u.Unit("deg"), frame="galactic")
-    icrs = galactic.icrs
-    velocity = astronomy.heliocentric_z_to_cmb_velocity_kms(
-        np.array([float(icrs.ra.deg)]),
-        np.array([float(icrs.dec.deg)]),
-        np.array([0.0]),
-    )
-    assert velocity[0] == pytest.approx(370.06, abs=0.05)
 
 
 def test_icrs_to_supergalactic_unit_vectors_are_normalized() -> None:
