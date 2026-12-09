@@ -22,13 +22,6 @@ class API:
 
         return server.APIOkResponse(data=response)
 
-    def tap_tables(
-        self,
-        request: Annotated[spec.ListTAPTablesRequest, fastapi.Query()],
-    ) -> server.APIOkResponse[spec.ListTAPTablesResponse]:
-        response = self.actions.tap_tables(request)
-        return server.APIOkResponse(data=response)
-
     def tap_sync(
         self,
         request: fastapi.Request,
@@ -81,12 +74,6 @@ are precessed to ICRS. Galactic and supergalactic coordinates are converted to I
 When coordinates are specified, results are sorted by increasing distance to the search center.
 - Use the catalogs query parameter to limit which catalogs are returned (e.g. catalogs=icrs&catalogs=designation).
 - The answer is paginated to improve performance.""",
-            ),
-            server.Route(
-                "/v1/tap/tables",
-                http.HTTPMethod.GET,
-                api.tap_tables,
-                "List TAP table metadata for whitelisted schemas.",
             ),
             server.Route(
                 "/v1/tap/sync",

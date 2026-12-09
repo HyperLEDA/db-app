@@ -9,10 +9,6 @@ class Actions(abc.ABC):
         pass
 
     @abc.abstractmethod
-    def tap_tables(self, request: spec.ListTAPTablesRequest) -> spec.ListTAPTablesResponse:
-        pass
-
-    @abc.abstractmethod
     def tap_sync(self, request: spec.TAPSyncRequest) -> spec.TAPSyncResponse:
         pass
 

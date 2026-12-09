@@ -1,5 +1,5 @@
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, final
 
 import structlog
@@ -29,17 +29,6 @@ _ONE_TO_MANY_CATALOGS = frozenset(
         layer2.Catalog.DISTANCE,
     }
 )
-
-
-def _description_from_param(param: Any) -> str | None:
-    if param is None:
-        return None
-    if not isinstance(param, dict):
-        return None
-    d = param.get("description")
-    if d is None:
-        return None
-    return str(d) if d != "" else None
 
 
 def _infer_column_sample(column: str, rows: list[dict[str, Any]]) -> object | None:
@@ -217,45 +206,6 @@ class Repository(postgres.TransactionalPGRepository):
         ]
         result_rows = [[row[name] for name in col_names] for row in dict_rows]
         return repo_model.QueryWithMetadataResult(columns=columns, rows=result_rows)
-
-    def get_table_metadata(self, schema: str, table: str) -> postgres.TableInfo:
-        return postgres.get_table_metadata(self._storage, schema, table)
-
-    def list_tables_with_columns(
-        self,
-        schemas: Sequence[str],
-        *,
-        include_columns: bool,
-    ) -> list[postgres.TableInfo]:
-        if not schemas:
-            return []
-
-        table_rows = self._storage.query(
-            """
-            SELECT schema_name, table_name, param
-            FROM meta.table_info
-            WHERE schema_name = ANY(%s)
-            ORDER BY schema_name, table_name
-            """,
-            params=[list(schemas)],
-        )
-        result: list[postgres.TableInfo] = []
-        for row in table_rows:
-            schema_name = row["schema_name"]
-            table_name = row["table_name"]
-            if include_columns:
-                result.append(self.get_table_metadata(schema_name, table_name))
-            else:
-                result.append(
-                    postgres.TableInfo(
-                        schema=schema_name,
-                        name=table_name,
-                        description=_description_from_param(row.get("param")),
-                        columns={},
-                        primary_keys=set(),
-                    )
-                )
-        return result
 
     def query_catalogs(
         self,
