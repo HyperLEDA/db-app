@@ -19,6 +19,9 @@ class API:
     def sample(self, request: spec.SampleRequest) -> server.APIOkResponse[spec.SampleResponse]:
         return server.APIOkResponse(data=self.actions.sample(request))
 
+    def calculate_distance(self, request: spec.DistanceRequest) -> server.APIOkResponse[spec.DistanceResponse]:
+        return server.APIOkResponse(data=self.actions.calculate_distance(request))
+
 
 class Server(server.WebServer):
     def __init__(
@@ -43,6 +46,14 @@ class Server(server.WebServer):
                 api.sample,
                 "Sample a spatial dataset at the given coordinates.",
                 "Returns one value per coordinate in the same order as the request.",
+            ),
+            server.Route(
+                "/v1/distance",
+                http.HTTPMethod.POST,
+                api.calculate_distance,
+                "Invert a peculiar-velocity field for distance.",
+                "Takes ICRS coordinates and heliocentric redshift. "
+                "Returns every distance solution along the line of sight, in Mpc.",
             ),
         ]
 

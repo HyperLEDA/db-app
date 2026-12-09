@@ -11,3 +11,7 @@ class Actions(abc.ABC):
     @abc.abstractmethod
     def sample(self, request: spec.SampleRequest) -> spec.SampleResponse:
         pass
+
+    @abc.abstractmethod
+    def calculate_distance(self, request: spec.DistanceRequest) -> spec.DistanceResponse:
+        pass

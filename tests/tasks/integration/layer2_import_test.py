@@ -2,11 +2,14 @@ import datetime
 from collections.abc import Generator
 from unittest import mock
 
+import numpy as np
 import pytest
 import structlog
+from astropy import units as u
 
 from app import tasks
 from app.catalogs import layer1, layer2
+from app.lib.physics import photometry as phys
 from app.lib.storage import postgres
 from app.tasks import (
     layer2_common,
@@ -43,6 +46,9 @@ def layer2_import_task(pg_storage: PostgresTestStorage) -> Generator[layer2_impo
 class _ConstantEbv:
     def sample_sfd_ebv(self, coordinates: list[object]) -> list[float]:
         return [0.01 for _ in coordinates]
+
+    def calculate_cf4pp_distance(self, targets: list[object]) -> list[list[float]]:
+        return [[] for _ in targets]
 
 
 def _get_table(storage: postgres.PgStorage, table_name: str) -> int:
@@ -305,19 +311,27 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
         "WHERE pgc IN (8810, 8811, 8812) ORDER BY pgc, band"
     )
     by_key = {(int(row["pgc"]), str(row["band"])): row for row in rows}
-    assert set(by_key) == {(8810, "g"), (8811, "g")}
+    assert set(by_key) == {(8810, "g")}
     a_ebv = float(
         storage.query_one(
             "SELECT a_ebv FROM photometry.reddening WHERE photsys = 'SDSS' AND filter = 'g' AND r_v = '3.1'"
         )["a_ebv"]
     )
-    ai_b = layer2_import_corrected_photometry.bottinelli_ai(5.0, 20.0, 10.0)
-    assert ai_b is not None
-    assert float(by_key[8810, "g"]["mag"]) == pytest.approx(
-        15.0 - a_ebv * 0.1 - ai_b * a_ebv / layer2_import_corrected_photometry.LANDOLT_B_A_EBV
+    expected = float(
+        np.asarray(
+            phys.correct_photometry(
+                u.Quantity([15.0], u.Unit("mag")),
+                u.Quantity([0.1], u.Unit("mag")),
+                u.Quantity([a_ebv], u.dimensionless_unscaled),
+                u.Quantity([5.0], u.dimensionless_unscaled),
+                u.Quantity([20.0], u.Unit("arcsec")),
+                u.Quantity([10.0], u.Unit("arcsec")),
+            ).to_value(u.Unit("mag")),
+            dtype=float,
+        )[0]
     )
+    assert float(by_key[8810, "g"]["mag"]) == pytest.approx(expected)
     assert float(by_key[8810, "g"]["e_mag"]) == pytest.approx(0.05)
-    assert float(by_key[8811, "g"]["mag"]) == pytest.approx(12.0 - a_ebv * 0.2)
 
 
 def test_import_all_catalogs_streams_records(

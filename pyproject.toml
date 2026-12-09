@@ -199,6 +199,8 @@ reportImplicitAbstractClass = "error"
     "F403", # ignore star imports warning in __init__ files
 ]
 "tests/**" = ["S101", "PLR6301"]
+# Physics kernels intentionally carry equation/reference docstrings.
+"app/lib/physics/**" = ["D"]
 
 [tool.vulture]
 paths = ["app", "tests"]

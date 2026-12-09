@@ -1,5 +1,5 @@
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any, final
 
 import structlog
@@ -26,19 +26,9 @@ _ONE_TO_MANY_CATALOGS = frozenset(
         layer2.Catalog.NOTE,
         layer2.Catalog.PHOTOMETRY,
         layer2.Catalog.CORRECTED_CZ,
+        layer2.Catalog.DISTANCE,
     }
 )
-
-
-def _description_from_param(param: Any) -> str | None:
-    if param is None:
-        return None
-    if not isinstance(param, dict):
-        return None
-    d = param.get("description")
-    if d is None:
-        return None
-    return str(d) if d != "" else None
 
 
 def _infer_column_sample(column: str, rows: list[dict[str, Any]]) -> object | None:
@@ -217,45 +207,6 @@ class Repository(postgres.TransactionalPGRepository):
         result_rows = [[row[name] for name in col_names] for row in dict_rows]
         return repo_model.QueryWithMetadataResult(columns=columns, rows=result_rows)
 
-    def get_table_metadata(self, schema: str, table: str) -> postgres.TableInfo:
-        return postgres.get_table_metadata(self._storage, schema, table)
-
-    def list_tables_with_columns(
-        self,
-        schemas: Sequence[str],
-        *,
-        include_columns: bool,
-    ) -> list[postgres.TableInfo]:
-        if not schemas:
-            return []
-
-        table_rows = self._storage.query(
-            """
-            SELECT schema_name, table_name, param
-            FROM meta.table_info
-            WHERE schema_name = ANY(%s)
-            ORDER BY schema_name, table_name
-            """,
-            params=[list(schemas)],
-        )
-        result: list[postgres.TableInfo] = []
-        for row in table_rows:
-            schema_name = row["schema_name"]
-            table_name = row["table_name"]
-            if include_columns:
-                result.append(self.get_table_metadata(schema_name, table_name))
-            else:
-                result.append(
-                    postgres.TableInfo(
-                        schema=schema_name,
-                        name=table_name,
-                        description=_description_from_param(row.get("param")),
-                        columns={},
-                        primary_keys=set(),
-                    )
-                )
-        return result
-
     def query_catalogs(
         self,
         raw_catalogs: list[layer2.Catalog],
@@ -286,8 +237,11 @@ class Repository(postgres.TransactionalPGRepository):
             photometry_task = errgr.run(self._query_band_photometry, "photometry", pgcs)
             corrected_photometry_task = errgr.run(self._query_band_photometry, "corrected_photometry", pgcs)
         corrected_cz_task: concurrency.TaskResult[dict[int, dict[str, model.Velocity]]] | None = None
+        distance_task: concurrency.TaskResult[dict[int, model.DistanceCatalog]] | None = None
         if layer2.Catalog.CORRECTED_CZ in one_to_many:
             corrected_cz_task = errgr.run(self._query_corrected_cz, pgcs)
+        if layer2.Catalog.DISTANCE in one_to_many:
+            distance_task = errgr.run(self._query_distance, pgcs)
 
         errgr.wait()
 
@@ -299,6 +253,7 @@ class Repository(postgres.TransactionalPGRepository):
         photometry_map = photometry_task.result() if photometry_task is not None else {}
         corrected_photometry_map = corrected_photometry_task.result() if corrected_photometry_task is not None else {}
         corrected_cz_map = corrected_cz_task.result() if corrected_cz_task is not None else {}
+        distance_map = distance_task.result() if distance_task is not None else {}
 
         return [
             _layer2_object_from_maps(
@@ -313,6 +268,7 @@ class Repository(postgres.TransactionalPGRepository):
                 photometry_map,
                 corrected_photometry_map,
                 corrected_cz_map,
+                distance_map,
             )
             for pgc in pgcs
         ]
@@ -391,6 +347,32 @@ class Repository(postgres.TransactionalPGRepository):
             pgc = int(row["pgc"])
             result.setdefault(pgc, {})[str(row["apex"])] = model.Velocity(v=float(row["v"]), e_v=float(row["e_v"]))
         return result
+
+    def _query_distance(self, pgcs: list[int]) -> dict[int, model.DistanceCatalog]:
+        if not pgcs:
+            return {}
+        rows = self._storage.query(
+            """
+            SELECT d.pgc, d.method, m.indicator::text AS indicator, d.d, d.e_d
+            FROM layer2.distance AS d
+            JOIN distance.methods AS m ON m.id = d.method
+            WHERE d.pgc = ANY(%s)
+            ORDER BY d.pgc, (m.indicator = 'redshift'), d.method
+            """,
+            params=[pgcs],
+        )
+        result: dict[int, list[model.DistanceMeasurement]] = {}
+        for row in rows:
+            pgc = int(row["pgc"])
+            result.setdefault(pgc, []).append(
+                model.DistanceMeasurement(
+                    method=str(row["method"]),
+                    indicator=str(row["indicator"]),
+                    d=float(row["d"]),
+                    e_d=float(row["e_d"]),
+                )
+            )
+        return {pgc: model.DistanceCatalog(measurements=measurements) for pgc, measurements in result.items()}
 
     def _query_band_photometry(self, relation: str, pgcs: list[int]) -> dict[int, model.PhotometryTotalCatalog]:
         if relation not in {"photometry", "corrected_photometry"}:
@@ -532,6 +514,7 @@ def _layer2_object_from_maps(
     photometry_map: dict[int, model.PhotometryTotalCatalog],
     corrected_photometry_map: dict[int, model.PhotometryTotalCatalog],
     corrected_cz_map: dict[int, dict[str, model.Velocity]],
+    distance_map: dict[int, model.DistanceCatalog],
 ) -> model.Layer2Object:
     additional_designations = (
         additional_designations_map.get(pgc) if layer2.Catalog.ADDITIONAL_DESIGNATIONS in raw_catalogs else None
@@ -544,6 +527,7 @@ def _layer2_object_from_maps(
     photometry = photometry_map.get(pgc) if layer2.Catalog.PHOTOMETRY in raw_catalogs else None
     corrected_photometry = corrected_photometry_map.get(pgc) if layer2.Catalog.PHOTOMETRY in raw_catalogs else None
     corrected_cz = corrected_cz_map.get(pgc) if layer2.Catalog.CORRECTED_CZ in raw_catalogs else None
+    distance = distance_map.get(pgc) if layer2.Catalog.DISTANCE in raw_catalogs else None
 
     return model.Layer2Object(
         pgc=pgc,
@@ -557,6 +541,7 @@ def _layer2_object_from_maps(
             photometry=photometry,
             corrected_photometry=corrected_photometry,
             corrected_cz=corrected_cz,
+            distance=distance,
         ),
     )
 

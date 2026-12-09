@@ -3,11 +3,6 @@ import enum
 import pydantic
 
 
-class Detail(enum.StrEnum):
-    MIN = "min"
-    MAX = "max"
-
-
 class TAPFormat(enum.StrEnum):
     JSON = "json"
 
@@ -18,35 +13,6 @@ class TAPRequestKind(enum.StrEnum):
 
 class TAPLang(enum.StrEnum):
     POSTGRESQL = "PostgreSQL"
-
-
-class TAPColumnInfo(pydantic.BaseModel):
-    name: str
-    datatype: str
-    unit: str | None = None
-    ucd: str | None = None
-    description: str | None = None
-
-
-class TAPTableInfo(pydantic.BaseModel):
-    name: str
-    type: str = "table"
-    description: str | None = None
-    columns: list[TAPColumnInfo] | None = None
-
-
-class TAPSchemaEntry(pydantic.BaseModel):
-    schema_name: str
-    tables: list[TAPTableInfo]
-
-
-class ListTAPTablesRequest(pydantic.BaseModel):
-    detail: Detail = Detail.MAX
-    format: TAPFormat = TAPFormat.JSON
-
-
-class ListTAPTablesResponse(pydantic.BaseModel):
-    schemas: list[TAPSchemaEntry]
 
 
 class TAPSyncRequest(pydantic.BaseModel):

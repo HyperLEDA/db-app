@@ -148,6 +148,7 @@ class PostgresTestStorage:
         self.storage.exec(
             "INSERT INTO layer2.last_update (dt, catalog) VALUES (to_timestamp(0), 'corrected_photometry')"
         )
+        self.storage.exec("INSERT INTO layer2.last_update (dt, catalog) VALUES (to_timestamp(0), 'distance')")
 
     def get_storage(self) -> postgres.PgStorage:
         return self.storage

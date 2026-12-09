@@ -16,6 +16,11 @@ class _FakeFieldAPIClient(fieldapi_spec.FieldAPIClient):
         self.sampled_coordinates = coordinates
         return [0.03 + index * 0.01 for index in range(len(coordinates))]
 
+    def calculate_cf4pp_distance(
+        self, targets: list[fieldapi_spec.DistanceTarget]
+    ) -> list[list[fieldapi_spec.DistanceSolution]]:
+        return [[] for _ in targets]
+
 
 class _FakeRepository:
     def list_reddening(self, photsys: str, r_v: str = "3.1") -> list[repository.ReddeningCoefficient]:

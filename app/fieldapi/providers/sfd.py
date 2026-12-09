@@ -36,7 +36,7 @@ def download_sfd_files(map_dir: pathlib.Path, files: list[str]) -> None:
                         file.write(chunk)
 
 
-class SFDProvider(provider_interface.DatasetProvider):
+class SFDProvider(provider_interface.SampleProvider):
     def __init__(self, dataset: fieldapi_config.DatasetConfig, query: SFDQueryFn | None = None) -> None:
         self.dataset = dataset
         self._query: SFDQueryFn | None = query

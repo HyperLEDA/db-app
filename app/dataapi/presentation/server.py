@@ -22,13 +22,6 @@ class API:
 
         return server.APIOkResponse(data=response)
 
-    def tap_tables(
-        self,
-        request: Annotated[spec.ListTAPTablesRequest, fastapi.Query()],
-    ) -> server.APIOkResponse[spec.ListTAPTablesResponse]:
-        response = self.actions.tap_tables(request)
-        return server.APIOkResponse(data=response)
-
     def tap_sync(
         self,
         request: fastapi.Request,
@@ -46,6 +39,12 @@ class API:
 
     def list_reddening_references(self) -> server.APIOkResponse[spec.ListReddeningReferencesResponse]:
         response = self.actions.list_reddening_references()
+        return server.APIOkResponse(data=response)
+
+    def calculate_distance(
+        self, request: spec.CalculateDistanceRequest
+    ) -> server.APIOkResponse[spec.CalculateDistanceResponse]:
+        response = self.actions.calculate_distance(request)
         return server.APIOkResponse(data=response)
 
 
@@ -77,12 +76,6 @@ When coordinates are specified, results are sorted by increasing distance to the
 - The answer is paginated to improve performance.""",
             ),
             server.Route(
-                "/v1/tap/tables",
-                http.HTTPMethod.GET,
-                api.tap_tables,
-                "List TAP table metadata for whitelisted schemas.",
-            ),
-            server.Route(
                 "/v1/tap/sync",
                 http.HTTPMethod.GET,
                 api.tap_sync,
@@ -102,6 +95,14 @@ When coordinates are specified, results are sorted by increasing distance to the
                 api.calculate_reddening,
                 "Calculate reddening for a batch of sky positions.",
                 "Returns SFD E(B-V) and F99 extinction in each filter of the requested photometric system.",
+            ),
+            server.Route(
+                "/v1/calculator/distance",
+                http.HTTPMethod.POST,
+                api.calculate_distance,
+                "Calculate CF4++ distances from sky position and redshift.",
+                "Takes J2000 coordinates and heliocentric redshift. "
+                "Returns every CF4++ distance solution along the line of sight, in Mpc.",
             ),
         ]
 

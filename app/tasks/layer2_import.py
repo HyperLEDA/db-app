@@ -6,6 +6,7 @@ import structlog
 from app.tasks import (
     layer2_common,
     layer2_import_corrected_photometry,
+    layer2_import_distance,
     layer2_import_geometry,
     layer2_import_morphology,
     layer2_import_objects,
@@ -16,6 +17,7 @@ from app.tasks import (
 CATALOG_TASKS = {
     "objects": layer2_import_objects.Layer2ImportObjectsTask,
     "redshift": layer2_import_redshift.Layer2ImportRedshiftTask,
+    "distance": layer2_import_distance.Layer2ImportDistanceTask,
     "morphology": layer2_import_morphology.Layer2ImportMorphologyTask,
     "geometry": layer2_import_geometry.Layer2ImportGeometryTask,
     "photometry": layer2_import_photometry.Layer2ImportPhotometryTask,
