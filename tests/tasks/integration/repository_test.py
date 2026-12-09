@@ -4,7 +4,6 @@ import pathlib
 import pytest
 import structlog
 from astropy import table
-from astropy import units as u
 
 from app.catalogs import layer0, layer1, layer2
 from app.lib.storage import postgres
@@ -313,33 +312,6 @@ def test_get_new_nature_records_returns_all_records_for_same_pgc_in_one_batch(
     assert len(result) == 2
     assert {int(pgc) for pgc in result["pgc"]} == {99}
     assert {str(t) for t in result["type_name"]} == {"G", "*"}
-
-
-def test_get_new_redshift_records_defaults_null_e_cz(
-    repo: repository.Repository,
-    storage: postgres.PgStorage,
-) -> None:
-    _get_table(storage, "cz_table")
-    layer_seed.register_records(storage, "cz_table", ["r1", "r2"])
-    layer_seed.register_pgcs(storage, [10, 20])
-    layer_seed.upsert_pgc(storage, {"r1": 10, "r2": 20})
-    layer_seed.save_structured_data(
-        storage,
-        layer1.RedshiftCatalogObject.layer1_table(),
-        layer1.RedshiftCatalogObject.layer1_keys(),
-        ["r1", "r2"],
-        [[1000.0, 10.0], [2000.0, None]],
-        conflict_keys=layer1.RedshiftCatalogObject.layer1_primary_keys(),
-    )
-
-    result = repo.get_new_redshift_records(datetime.datetime.fromtimestamp(0, tz=datetime.UTC), limit=10, offset=0)
-
-    assert len(result) == 2
-    by_pgc = {
-        int(pgc): (float(cz.to_value(u.Unit("km/s"))), float(e_cz.to_value(u.Unit("km/s"))))
-        for pgc, cz, e_cz in zip(result["pgc"], result["cz"], result["e_cz"], strict=True)
-    }
-    assert by_pgc == {10: (1000.0, 10.0), 20: (2000.0, 100.0)}
 
 
 def test_save_structured_data_logs_pgc_change(

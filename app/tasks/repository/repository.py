@@ -24,7 +24,13 @@ _BULK_WORK_MEM = "128MB"
 _BULK_PARALLEL_WORKERS = 3
 _DATATYPE_DTYPE = f"U{max(len(member.value) for member in enums.DataType)}"
 
-_DEFAULT_E_CZ = u.Quantity(100, u.Unit("km/s"))
+
+def _optional_floats(values: list[Any]) -> np.ndarray:
+    return np.fromiter(
+        (np.nan if value is None else float(value) for value in values),
+        dtype=np.float64,
+        count=len(values),
+    )
 
 
 def _iter_pgc_list(pgcs: list[int], batch_size: int) -> Iterator[tuple[int, list[int]]]:
@@ -295,14 +301,12 @@ class Repository(postgres.TransactionalPGRepository):
             }
         )
 
-    def _redshift_units(self) -> tuple[u.UnitBase, u.UnitBase, float]:
+    def _redshift_units(self) -> tuple[u.UnitBase, u.UnitBase]:
         redshift_table = layer1.get_catalog_object_type(layer1.Catalog.REDSHIFT).layer1_table()
         redshift_schema, redshift_name = redshift_table.split(".", maxsplit=1)
         redshift_info = self.get_table_metadata(redshift_schema, redshift_name)
         units = {name: col.unit for name, col in redshift_info.columns.items() if col.unit}
-        cz_unit = u.Unit(units["cz"])
-        e_cz_unit = u.Unit(units["e_cz"])
-        return cz_unit, e_cz_unit, float(_DEFAULT_E_CZ.to_value(e_cz_unit))
+        return u.Unit(units["cz"]), u.Unit(units["e_cz"])
 
     def get_new_redshift_records(self, dt: datetime.datetime, limit: int, offset: int) -> table.QTable:
         rows = self._query_new_pgc_records(
@@ -313,15 +317,12 @@ class Repository(postgres.TransactionalPGRepository):
             offset,
             extra_joins=_TABLES_JOIN,
         )
-        cz_unit, e_cz_unit, default_e_cz = self._redshift_units()
+        cz_unit, e_cz_unit = self._redshift_units()
         return table.QTable(
             {
                 "pgc": [int(r["pgc"]) for r in rows],
                 "cz": u.Quantity([float(r["cz"]) for r in rows], cz_unit),
-                "e_cz": u.Quantity(
-                    [float(r["e_cz"]) if r["e_cz"] is not None else default_e_cz for r in rows],
-                    e_cz_unit,
-                ),
+                "e_cz": u.Quantity(_optional_floats([r["e_cz"] for r in rows]), e_cz_unit),
                 "datatype": [r["datatype"].value for r in rows],
             }
         )
@@ -331,7 +332,7 @@ class Repository(postgres.TransactionalPGRepository):
         dt: datetime.datetime,
         batch_size: int,
     ) -> Iterator[tuple[int, table.QTable]]:
-        cz_unit, e_cz_unit, default_e_cz = self._redshift_units()
+        cz_unit, e_cz_unit = self._redshift_units()
 
         def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
             cz_vals, e_cz_vals, datatypes = cols
@@ -339,15 +340,7 @@ class Repository(postgres.TransactionalPGRepository):
                 {
                     "pgc": np.asarray(pgcs, dtype=np.int64),
                     "cz": u.Quantity(np.asarray(cz_vals, dtype=np.float64), cz_unit, copy=False),
-                    "e_cz": u.Quantity(
-                        np.fromiter(
-                            (default_e_cz if v is None else float(v) for v in e_cz_vals),
-                            dtype=np.float64,
-                            count=len(pgcs),
-                        ),
-                        e_cz_unit,
-                        copy=False,
-                    ),
+                    "e_cz": u.Quantity(_optional_floats(e_cz_vals), e_cz_unit, copy=False),
                     "datatype": np.fromiter((d.value for d in datatypes), dtype=_DATATYPE_DTYPE, count=len(pgcs)),
                 },
                 copy=False,
@@ -430,19 +423,15 @@ class Repository(postgres.TransactionalPGRepository):
             extra_joins=_GEOMETRY_EXTRA_JOINS,
         )
         units = self._geometry_units()
-
-        def _optional(values: list[Any]) -> np.ndarray:
-            return np.fromiter((np.nan if value is None else float(value) for value in values), dtype=np.float64)
-
         return table.QTable(
             {
                 "pgc": [int(r["pgc"]) for r in rows],
                 "a": u.Quantity([float(r["a"]) for r in rows], units["a"]),
-                "e_a": u.Quantity(_optional([r["e_a"] for r in rows]), units["e_a"]),
+                "e_a": u.Quantity(_optional_floats([r["e_a"] for r in rows]), units["e_a"]),
                 "b": u.Quantity([float(r["b"]) for r in rows], units["b"]),
-                "e_b": u.Quantity(_optional([r["e_b"] for r in rows]), units["e_b"]),
+                "e_b": u.Quantity(_optional_floats([r["e_b"] for r in rows]), units["e_b"]),
                 "pa": u.Quantity([float(r["pa"]) for r in rows], units["pa"]),
-                "e_pa": u.Quantity(_optional([r["e_pa"] for r in rows]), units["e_pa"]),
+                "e_pa": u.Quantity(_optional_floats([r["e_pa"] for r in rows]), units["e_pa"]),
                 "band": [str(r["band"]) for r in rows],
                 "waveref": [float(r["waveref"]) for r in rows],
                 "datatype": [r["datatype"].value for r in rows],
@@ -458,24 +447,17 @@ class Repository(postgres.TransactionalPGRepository):
         geometry_table = layer1.get_catalog_object_type(layer1.Catalog.GEOMETRY).layer1_table()
         units = self._geometry_units()
 
-        def _optional(values: list[Any]) -> np.ndarray:
-            return np.fromiter(
-                (np.nan if value is None else float(value) for value in values),
-                dtype=np.float64,
-                count=len(values),
-            )
-
         def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
             a_vals, e_a_vals, b_vals, e_b_vals, pa_vals, e_pa_vals, bands, waverefs, datatypes, kinds = cols
             return table.QTable(
                 {
                     "pgc": np.asarray(pgcs, dtype=np.int64),
                     "a": u.Quantity(np.asarray(a_vals, dtype=np.float64), units["a"], copy=False),
-                    "e_a": u.Quantity(_optional(e_a_vals), units["e_a"], copy=False),
+                    "e_a": u.Quantity(_optional_floats(e_a_vals), units["e_a"], copy=False),
                     "b": u.Quantity(np.asarray(b_vals, dtype=np.float64), units["b"], copy=False),
-                    "e_b": u.Quantity(_optional(e_b_vals), units["e_b"], copy=False),
+                    "e_b": u.Quantity(_optional_floats(e_b_vals), units["e_b"], copy=False),
                     "pa": u.Quantity(np.asarray(pa_vals, dtype=np.float64), units["pa"], copy=False),
-                    "e_pa": u.Quantity(_optional(e_pa_vals), units["e_pa"], copy=False),
+                    "e_pa": u.Quantity(_optional_floats(e_pa_vals), units["e_pa"], copy=False),
                     "band": np.asarray(bands, dtype=str),
                     "waveref": np.asarray(waverefs, dtype=np.float64),
                     "datatype": np.fromiter((d.value for d in datatypes), dtype=_DATATYPE_DTYPE, count=len(pgcs)),
@@ -745,9 +727,6 @@ class Repository(postgres.TransactionalPGRepository):
             ORDER BY p.pgc
             """
         ).format(pgc_filter)
-
-        def _optional_floats(values: list[Any]) -> np.ndarray:
-            return np.fromiter((np.nan if value is None else float(value) for value in values), dtype=np.float64)
 
         def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
             bands, mags, e_mags, ebv, morph_t, a25, b25, a_ebv = cols

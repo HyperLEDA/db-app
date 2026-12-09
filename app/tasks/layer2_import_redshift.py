@@ -11,10 +11,19 @@ from app.lib import astronomy
 from app.lib.physics import velocity as phys
 from app.tasks import layer2_common, logging
 
+DEFAULT_E_CZ = u.Quantity(100, u.Unit("km/s"))
+
 
 def aggregate_redshift(tbl: table.QTable) -> table.QTable:
     work = layer2_common.exclude_compilations_with_primary(tbl)
 
+    e_cz = work["e_cz"]
+    values = np.asarray(e_cz.value, dtype=float)
+    work["e_cz"] = u.Quantity(
+        np.where(np.isfinite(values), values, float(DEFAULT_E_CZ.to_value(e_cz.unit))),
+        e_cz.unit,
+        copy=False,
+    )
     work["w_cz"] = 1.0 / work["e_cz"] ** 2
     work["cz_w"] = work["cz"] * work["w_cz"]
 
