@@ -16,6 +16,7 @@ from app.tasks import (
     layer2_import_photometry,
     layer2_import_redshift,
 )
+from app.tasks import repository as task_repository
 
 
 def _redshift_table(pgc: list[int], cz: list[float], e_cz: list[float], datatype: list[str]) -> table.QTable:
@@ -135,10 +136,12 @@ def test_aggregate_photometry_excludes_compilation_per_band() -> None:
     assert float(agg["mag"][by_band["B"]]) == pytest.approx(15.0)
 
 
-def test_aggregate_photometry_defaults_null_error() -> None:
-    agg = layer2_import_photometry.aggregate_photometry(_photometry_table([1], ["V"], [12.0], [None], ["regular"]))
+def test_aggregate_photometry_uses_repository_filled_default_error() -> None:
+    agg = layer2_import_photometry.aggregate_photometry(
+        _photometry_table([1], ["V"], [12.0], [task_repository.DEFAULT_E_MAG], ["regular"])
+    )
     assert float(agg["mag"][0]) == pytest.approx(12.0)
-    assert float(agg["e_mag"][0]) == pytest.approx(layer2_import_photometry.DEFAULT_E_MAG)
+    assert float(agg["e_mag"][0]) == pytest.approx(task_repository.DEFAULT_E_MAG)
 
 
 def test_morphology_per_pgc_compilation_filtering() -> None:
@@ -165,13 +168,22 @@ def _geometry_table(
     waveref: list[float],
     datatype: list[str],
     kind: list[str],
+    e_a: list[float] | None = None,
+    e_b: list[float] | None = None,
+    e_pa: list[float] | None = None,
 ) -> table.QTable:
+    n = len(pgc)
+    default_e_axis = float(task_repository.DEFAULT_E_AXIS.to_value(u.Unit("arcsec")))
+    default_e_pa = float(task_repository.DEFAULT_E_PA.to_value(u.Unit("deg")))
     return table.QTable(
         {
             "pgc": pgc,
-            "a": a,
-            "b": b,
-            "pa": pa,
+            "a": u.Quantity(a, u.Unit("arcsec")),
+            "e_a": u.Quantity(e_a if e_a is not None else [default_e_axis] * n, u.Unit("arcsec")),
+            "b": u.Quantity(b, u.Unit("arcsec")),
+            "e_b": u.Quantity(e_b if e_b is not None else [default_e_axis] * n, u.Unit("arcsec")),
+            "pa": u.Quantity(pa, u.Unit("deg")),
+            "e_pa": u.Quantity(e_pa if e_pa is not None else [default_e_pa] * n, u.Unit("deg")),
             "band": band,
             "waveref": waveref,
             "datatype": datatype,
@@ -276,6 +288,28 @@ def test_aggregate_geometry_drops_non_optical() -> None:
     )
     assert len(agg) == 1
     assert float(agg["a25"][0]) == pytest.approx(10.0)
+
+
+def test_aggregate_geometry_uses_inverse_variance_weights() -> None:
+    agg = layer2_import_geometry.aggregate_geometry(
+        _geometry_table(
+            [1, 1],
+            [10.0, 30.0],
+            [5.0, 15.0],
+            [20.0, 40.0],
+            ["B", "B"],
+            [4400.0, 4400.0],
+            ["regular", "regular"],
+            ["d25", "d25"],
+            e_a=[1.0, 3.0],
+            e_b=[1.0, 3.0],
+            e_pa=[1.0, 3.0],
+        )
+    )
+    assert float(agg["a25"][0]) == pytest.approx(12.0)
+    assert float(agg["b25"][0]) == pytest.approx(6.0)
+    assert float(agg["pa25"][0]) == pytest.approx(22.0, abs=0.2)
+    assert float(agg["pa25"][0]) < 30.0
 
 
 def test_morphology_null_uncertainties() -> None:

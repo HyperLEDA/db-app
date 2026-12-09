@@ -41,17 +41,11 @@ def _without_compilations_that_have_primary(tbl: table.QTable) -> table.QTable:
     return tbl[~is_compilation | ~has_primary]
 
 
-def _modulus_sigma(em: u.Quantity, ep: u.Quantity, scatter: u.Quantity) -> u.Quantity:
+def _modulus_sigma(em: u.Quantity, ep: u.Quantity) -> u.Quantity:
     measured_ok = np.isfinite(em) & np.isfinite(ep)
-    scatter_ok = np.isfinite(scatter)
     sigma = u.Quantity(np.full(np.shape(em), np.nan), em.unit)
-    both = measured_ok & scatter_ok
-    if np.any(both):
-        sigma[both] = phys.modulus_sigma(em[both], ep[both], scatter[both])
-    only_measured = measured_ok & ~scatter_ok
-    sigma[only_measured] = 0.5 * (em[only_measured] + ep[only_measured])
-    only_scatter = ~measured_ok & scatter_ok
-    sigma[only_scatter] = scatter[only_scatter]
+    if np.any(measured_ok):
+        sigma[measured_ok] = phys.modulus_sigma(em[measured_ok], ep[measured_ok])
     invalid = ~(np.isfinite(sigma) & (sigma > 0 * em.unit))
     sigma[invalid] = DEFAULT_E_MODULUS.to(em.unit)
     return sigma
@@ -69,7 +63,7 @@ def aggregate_direct_distances(tbl: table.QTable) -> table.QTable:
         return table.QTable(_EMPTY)
 
     work = table.QTable(kept, copy=True)
-    work["sigma"] = _modulus_sigma(work["em_modulus"], work["ep_modulus"], work["scatter"])
+    work["sigma"] = _modulus_sigma(work["em_modulus"], work["ep_modulus"])
     work["w"] = 1.0 / work["sigma"] ** 2
     work["mod_w"] = work["modulus"] * work["w"]
     grouped = work.group_by(["pgc", "method_id"])

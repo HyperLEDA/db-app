@@ -13,17 +13,15 @@ _MPC = u.Unit("Mpc")
 _LN10_OVER_5 = math.log(10.0) / 5.0
 
 
-@u.quantity_input(em="mag", ep="mag", scatter="mag")
-def modulus_sigma(em: u.Quantity, ep: u.Quantity, scatter: u.Quantity) -> u.Quantity:
-    r"""Modulus uncertainty from asymmetric errors and calibration scatter.
+@u.quantity_input(em="mag", ep="mag")
+def modulus_sigma(em: u.Quantity, ep: u.Quantity) -> u.Quantity:
+    r"""Modulus uncertainty from asymmetric measurement errors.
 
     .. math::
 
-        \sigma_\mu = \max\!\left(\frac{e_- + e_+}{2},\, \sigma_{\mathrm{scatter}}\right)
-
-    Inputs are assumed finite. Missing-value fallbacks stay with the caller.
+        \sigma_\mu = \frac{e_- + e_+}{2}
     """
-    return np.maximum((em + ep) / 2, scatter)
+    return (em + ep) / 2
 
 
 @u.quantity_input(modulus="mag", e_modulus="mag")

@@ -44,13 +44,9 @@ def test_modulus_to_distance_error_uses_sinh() -> None:
     assert _mpc(e_distance) == pytest.approx(expected_e)
 
 
-def test_modulus_sigma_is_max_of_mean_error_and_scatter() -> None:
-    sigma = phys.modulus_sigma(
-        _q([0.2, 0.1], "mag"),
-        _q([0.4, 0.1], "mag"),
-        _q([0.1, 0.3], "mag"),
-    )
+def test_modulus_sigma_is_mean_of_asymmetric_errors() -> None:
+    sigma = phys.modulus_sigma(_q([0.2, 0.1], "mag"), _q([0.4, 0.1], "mag"))
     values = np.asarray(sigma.to_value(u.Unit("mag")), dtype=float)
     assert sigma.unit.is_equivalent(u.Unit("mag"))
     assert values[0] == pytest.approx(0.3)
-    assert values[1] == pytest.approx(0.3)
+    assert values[1] == pytest.approx(0.1)

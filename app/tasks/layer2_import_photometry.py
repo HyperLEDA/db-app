@@ -9,8 +9,6 @@ from app.catalogs import layer2
 from app.lib.storage import enums
 from app.tasks import layer2_common, logging
 
-DEFAULT_E_MAG = 0.3
-
 _EMPTY = {"pgc": [], "band": [], "mag": [], "e_mag": []}
 
 
@@ -25,16 +23,6 @@ def _without_compilations_that_have_primary(tbl: table.QTable) -> table.QTable:
     key = pgc * np.int64(int(band_codes.max()) + 1) + band_codes.astype(np.int64)
     has_primary = np.isin(key, key[~is_compilation])
     return tbl[~is_compilation | ~has_primary]
-
-
-def _errors(column: table.Column) -> np.ndarray:
-    values = np.ma.filled(np.ma.asarray(column, dtype=float), np.nan).astype(float, copy=False)
-    invalid = ~np.isfinite(values)
-    if not np.any(invalid):
-        return values
-    filled = np.array(values, dtype=float, copy=True)
-    filled[invalid] = DEFAULT_E_MAG
-    return filled
 
 
 def _average_by_pgc_band(pgc: np.ndarray, band: np.ndarray, mag: np.ndarray, err: np.ndarray) -> table.QTable:
@@ -72,7 +60,7 @@ def aggregate_photometry(tbl: table.QTable) -> table.QTable:
         np.asarray(kept["pgc"], dtype=np.int64),
         np.asarray(kept["band"], dtype=str),
         np.asarray(kept["mag"], dtype=float),
-        _errors(kept["e_mag"]),
+        np.asarray(kept["e_mag"], dtype=float),
     )
 
 
