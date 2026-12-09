@@ -1,27 +1,30 @@
 import datetime
-import math
 from typing import final
 
 import numpy as np
 import structlog
 from astropy import table
+from astropy import units as u
 
 from app.catalogs import layer2
-from app.lib import astronomy
+from app.lib.physics import distances as phys
+from app.lib.physics import velocity as vel
 from app.lib.storage import enums
 from app.specs import fieldapi as fieldapi_spec
 from app.tasks import layer2_common, logging
 
-DEFAULT_E_MODULUS = 0.4
+DEFAULT_E_MODULUS = u.Quantity(0.4, u.Unit("mag"))
 CF4PP_METHOD = "CF4++"
 _CF4PP_BATCH = 10_000
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+_MPC = u.Unit("Mpc")
+_DEG = u.Unit("deg")
 
 _EMPTY = {
     "pgc": np.array([], dtype=np.int64),
     "method": np.array([], dtype=str),
-    "d": np.array([], dtype=np.float64),
-    "e_d": np.array([], dtype=np.float64),
+    "d": u.Quantity([], _MPC),
+    "e_d": u.Quantity([], _MPC),
 }
 
 
@@ -38,48 +41,20 @@ def _without_compilations_that_have_primary(tbl: table.QTable) -> table.QTable:
     return tbl[~is_compilation | ~has_primary]
 
 
-def _modulus_sigma(em: np.ndarray, ep: np.ndarray, scatter: np.ndarray) -> np.ndarray:
-    measured = np.where(np.isfinite(em) & np.isfinite(ep), 0.5 * (em + ep), np.nan)
-    sigma = np.full(measured.shape, np.nan, dtype=np.float64)
-    both = np.isfinite(measured) & np.isfinite(scatter)
-    sigma = np.where(both, np.maximum(measured, scatter), sigma)
-    only_measured = np.isfinite(measured) & ~np.isfinite(scatter)
-    sigma = np.where(only_measured, measured, sigma)
-    only_scatter = ~np.isfinite(measured) & np.isfinite(scatter)
-    sigma = np.where(only_scatter, scatter, sigma)
-    return np.where(np.isfinite(sigma) & (sigma > 0.0), sigma, DEFAULT_E_MODULUS)
-
-
-def _average_by_pgc_method(
-    pgc: np.ndarray,
-    method: np.ndarray,
-    modulus: np.ndarray,
-    sigma: np.ndarray,
-) -> table.QTable:
-    method_labels, method_codes = np.unique(np.asarray(method, dtype=str), return_inverse=True)
-    order = np.lexsort((method_codes, pgc))
-    pgc_sorted = pgc[order]
-    method_sorted = method_codes[order]
-    weight = 1.0 / sigma[order] ** 2
-    weighted_modulus = modulus[order] * weight
-    change = np.empty(len(order), dtype=bool)
-    change[0] = True
-    if len(order) > 1:
-        change[1:] = (pgc_sorted[1:] != pgc_sorted[:-1]) | (method_sorted[1:] != method_sorted[:-1])
-    starts = np.flatnonzero(change)
-    sum_weight = np.add.reduceat(weight, starts)
-    mean_modulus = np.add.reduceat(weighted_modulus, starts) / sum_weight
-    sigma_mean = sum_weight**-0.5
-    distance = 10.0 ** ((mean_modulus - 25.0) / 5.0)
-    e_distance = distance * np.sinh((np.log(10.0) / 5.0) * sigma_mean)
-    return table.QTable(
-        {
-            "pgc": pgc_sorted[starts],
-            "method": method_labels[method_sorted[starts]],
-            "d": distance,
-            "e_d": e_distance,
-        }
-    )
+def _modulus_sigma(em: u.Quantity, ep: u.Quantity, scatter: u.Quantity) -> u.Quantity:
+    measured_ok = np.isfinite(em) & np.isfinite(ep)
+    scatter_ok = np.isfinite(scatter)
+    sigma = u.Quantity(np.full(np.shape(em), np.nan), em.unit)
+    both = measured_ok & scatter_ok
+    if np.any(both):
+        sigma[both] = phys.modulus_sigma(em[both], ep[both], scatter[both])
+    only_measured = measured_ok & ~scatter_ok
+    sigma[only_measured] = 0.5 * (em[only_measured] + ep[only_measured])
+    only_scatter = ~measured_ok & scatter_ok
+    sigma[only_scatter] = scatter[only_scatter]
+    invalid = ~(np.isfinite(sigma) & (sigma > 0 * em.unit))
+    sigma[invalid] = DEFAULT_E_MODULUS.to(em.unit)
+    return sigma
 
 
 def aggregate_direct_distances(tbl: table.QTable) -> table.QTable:
@@ -93,14 +68,22 @@ def aggregate_direct_distances(tbl: table.QTable) -> table.QTable:
     if len(kept) == 0:
         return table.QTable(_EMPTY)
 
-    em = np.ma.filled(np.ma.asarray(kept["em_modulus"], dtype=float), np.nan).astype(float, copy=False)
-    ep = np.ma.filled(np.ma.asarray(kept["ep_modulus"], dtype=float), np.nan).astype(float, copy=False)
-    scatter = np.ma.filled(np.ma.asarray(kept["scatter"], dtype=float), np.nan).astype(float, copy=False)
-    return _average_by_pgc_method(
-        np.asarray(kept["pgc"], dtype=np.int64),
-        np.asarray(kept["method_id"], dtype=str),
-        np.asarray(kept["modulus"], dtype=float),
-        _modulus_sigma(em, ep, scatter),
+    work = table.QTable(kept, copy=True)
+    work["sigma"] = _modulus_sigma(work["em_modulus"], work["ep_modulus"], work["scatter"])
+    work["w"] = 1.0 / work["sigma"] ** 2
+    work["mod_w"] = work["modulus"] * work["w"]
+    grouped = work.group_by(["pgc", "method_id"])
+    sums = grouped["mod_w", "w"].groups.aggregate(np.sum)
+    mean_modulus = sums["mod_w"] / sums["w"]
+    sigma_mean = sums["w"] ** (-0.5)
+    distance, e_distance = phys.modulus_to_distance(mean_modulus, sigma_mean)
+    return table.QTable(
+        {
+            "pgc": grouped.groups.keys["pgc"],
+            "method": grouped.groups.keys["method_id"],
+            "d": distance,
+            "e_d": e_distance,
+        }
     )
 
 
@@ -111,32 +94,39 @@ def compute_cf4pp_distances(
     if len(inputs) == 0:
         return table.QTable(_EMPTY)
 
-    c_kms = astronomy.to(astronomy.const("c"), "km/s")
-    pgcs: list[int] = []
+    z = vel.heliocentric_cz_to_z(inputs["cz"])
+    e_z = vel.heliocentric_cz_to_z(inputs["e_cz"])
+    ra_deg = np.asarray(inputs["ra"].to_value(_DEG), dtype=float)
+    dec_deg = np.asarray(inputs["dec"].to_value(_DEG), dtype=float)
+    z_vals = np.asarray(z.to_value(u.dimensionless_unscaled), dtype=float)
+    e_z_vals = np.asarray(e_z.to_value(u.dimensionless_unscaled), dtype=float)
+    pgcs = np.asarray(inputs["pgc"], dtype=np.int64)
+
+    out_pgcs: list[int] = []
     distances: list[float] = []
     errors: list[float] = []
     for start in range(0, len(inputs), _CF4PP_BATCH):
-        chunk = inputs[start : start + _CF4PP_BATCH]
+        stop = start + _CF4PP_BATCH
         targets: list[fieldapi_spec.DistanceTarget] = []
         target_pgcs: list[int] = []
-        for pgc, ra, dec, cz, e_cz in zip(
-            chunk["pgc"], chunk["ra"], chunk["dec"], chunk["cz"], chunk["e_cz"], strict=True
-        ):
-            z = float(cz) / c_kms
-            e_z = float(e_cz) / c_kms
-            if not math.isfinite(z) or not math.isfinite(e_z) or e_z < 0.0 or e_z >= 10.0:
+        for index in range(start, min(stop, len(inputs))):
+            redshift = z_vals[index]
+            redshift_error = e_z_vals[index]
+            if not np.isfinite(redshift) or not np.isfinite(redshift_error):
                 continue
-            if z <= -0.1 or z >= 10.0:
+            if redshift_error < 0.0 or redshift_error >= 10.0:
+                continue
+            if redshift <= -0.1 or redshift >= 10.0:
                 continue
             targets.append(
                 fieldapi_spec.DistanceTarget(
-                    ra_deg=float(ra),
-                    dec_deg=float(dec),
-                    z=z,
-                    e_z=e_z,
+                    ra_deg=float(ra_deg[index]),
+                    dec_deg=float(dec_deg[index]),
+                    z=float(redshift),
+                    e_z=float(redshift_error),
                 )
             )
-            target_pgcs.append(int(pgc))
+            target_pgcs.append(int(pgcs[index]))
         if not targets:
             continue
         solutions = fieldapi_client.calculate_cf4pp_distance(targets)
@@ -144,22 +134,22 @@ def compute_cf4pp_distances(
             if len(group) != 1:
                 continue
             solution = group[0]
-            if not math.isfinite(solution.distance_mpc) or solution.distance_mpc <= 0.0:
+            if not np.isfinite(solution.distance_mpc) or solution.distance_mpc <= 0.0:
                 continue
-            if not math.isfinite(solution.e_distance_mpc) or solution.e_distance_mpc < 0.0:
+            if not np.isfinite(solution.e_distance_mpc) or solution.e_distance_mpc < 0.0:
                 continue
-            pgcs.append(pgc)
+            out_pgcs.append(pgc)
             distances.append(solution.distance_mpc)
             errors.append(solution.e_distance_mpc)
 
-    if not pgcs:
+    if not out_pgcs:
         return table.QTable(_EMPTY)
     return table.QTable(
         {
-            "pgc": np.asarray(pgcs, dtype=np.int64),
-            "method": np.asarray([CF4PP_METHOD] * len(pgcs), dtype=str),
-            "d": np.asarray(distances, dtype=np.float64),
-            "e_d": np.asarray(errors, dtype=np.float64),
+            "pgc": np.asarray(out_pgcs, dtype=np.int64),
+            "method": np.asarray([CF4PP_METHOD] * len(out_pgcs), dtype=str),
+            "d": u.Quantity(distances, _MPC),
+            "e_d": u.Quantity(errors, _MPC),
         }
     )
 

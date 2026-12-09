@@ -1,3 +1,3 @@
-from app.lib.physics import photometry, velocity
+from app.lib.physics import distances, photometry, velocity
 
-__all__ = ["photometry", "velocity"]
+__all__ = ["distances", "photometry", "velocity"]

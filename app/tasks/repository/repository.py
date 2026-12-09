@@ -36,28 +36,35 @@ def _iter_pgc_list(pgcs: list[int], batch_size: int) -> Iterator[tuple[int, list
         offset = batch[-1]
 
 
-def _empty_distance_records() -> table.QTable:
+def _empty_distance_records(mag_unit: u.UnitBase) -> table.QTable:
+    empty = np.array([], dtype=np.float64)
     return table.QTable(
         {
             "pgc": np.array([], dtype=np.int64),
             "method_id": np.array([], dtype=str),
-            "modulus": np.array([], dtype=np.float64),
-            "em_modulus": np.array([], dtype=np.float64),
-            "ep_modulus": np.array([], dtype=np.float64),
-            "scatter": np.array([], dtype=np.float64),
+            "modulus": u.Quantity(empty, mag_unit),
+            "em_modulus": u.Quantity(empty, mag_unit),
+            "ep_modulus": u.Quantity(empty, mag_unit),
+            "scatter": u.Quantity(empty, mag_unit),
             "datatype": np.array([], dtype=_DATATYPE_DTYPE),
         }
     )
 
 
-def _empty_cf4pp_inputs() -> table.QTable:
+def _empty_cf4pp_inputs(
+    ra_unit: u.UnitBase,
+    dec_unit: u.UnitBase,
+    cz_unit: u.UnitBase,
+    e_cz_unit: u.UnitBase,
+) -> table.QTable:
+    empty = np.array([], dtype=np.float64)
     return table.QTable(
         {
             "pgc": np.array([], dtype=np.int64),
-            "ra": np.array([], dtype=np.float64),
-            "dec": np.array([], dtype=np.float64),
-            "cz": np.array([], dtype=np.float64),
-            "e_cz": np.array([], dtype=np.float64),
+            "ra": u.Quantity(empty, ra_unit),
+            "dec": u.Quantity(empty, dec_unit),
+            "cz": u.Quantity(empty, cz_unit),
+            "e_cz": u.Quantity(empty, e_cz_unit),
         }
     )
 
@@ -550,9 +557,16 @@ class Repository(postgres.TransactionalPGRepository):
         )
         return self._iter_distinct_pgc_batches(select_query, [dt], batch_size, bulk=True)
 
+    def _distance_modulus_unit(self) -> u.UnitBase:
+        data_units = {
+            name: col.unit for name, col in self.get_table_metadata("distance", "data").columns.items() if col.unit
+        }
+        return u.Unit(data_units["modulus"])
+
     def get_distance_records_for_pgcs(self, pgcs: list[int]) -> table.QTable:
+        mag_unit = self._distance_modulus_unit()
         if not pgcs:
-            return _empty_distance_records()
+            return _empty_distance_records(mag_unit)
         rows = self._storage.query(
             """
             SELECT o.pgc, cal.method_id, d.modulus, d.em_modulus, d.ep_modulus, cal.scatter, t.datatype
@@ -566,7 +580,7 @@ class Repository(postgres.TransactionalPGRepository):
             params=[pgcs],
         )
         if not rows:
-            return _empty_distance_records()
+            return _empty_distance_records(mag_unit)
 
         def _optional(value: object) -> float:
             return np.nan if value is None else float(value)
@@ -575,10 +589,10 @@ class Repository(postgres.TransactionalPGRepository):
             {
                 "pgc": np.asarray([int(row["pgc"]) for row in rows], dtype=np.int64),
                 "method_id": np.asarray([str(row["method_id"]) for row in rows], dtype=str),
-                "modulus": np.asarray([float(row["modulus"]) for row in rows], dtype=np.float64),
-                "em_modulus": np.asarray([_optional(row["em_modulus"]) for row in rows], dtype=np.float64),
-                "ep_modulus": np.asarray([_optional(row["ep_modulus"]) for row in rows], dtype=np.float64),
-                "scatter": np.asarray([_optional(row["scatter"]) for row in rows], dtype=np.float64),
+                "modulus": u.Quantity([float(row["modulus"]) for row in rows], mag_unit),
+                "em_modulus": u.Quantity([_optional(row["em_modulus"]) for row in rows], mag_unit),
+                "ep_modulus": u.Quantity([_optional(row["ep_modulus"]) for row in rows], mag_unit),
+                "scatter": u.Quantity([_optional(row["scatter"]) for row in rows], mag_unit),
                 "datatype": np.fromiter(
                     (getattr(row["datatype"], "value", row["datatype"]) for row in rows),
                     dtype=_DATATYPE_DTYPE,
@@ -589,8 +603,16 @@ class Repository(postgres.TransactionalPGRepository):
         )
 
     def get_cf4pp_inputs_for_pgcs(self, pgcs: list[int]) -> table.QTable:
+        object_units = {
+            name: col.unit for name, col in self.get_table_metadata("layer2", "objects").columns.items() if col.unit
+        }
+        cz_units = {name: col.unit for name, col in self.get_table_metadata("layer2", "cz").columns.items() if col.unit}
+        ra_unit = u.Unit(object_units["ra"])
+        dec_unit = u.Unit(object_units["dec"])
+        cz_unit = u.Unit(cz_units["cz"])
+        e_cz_unit = u.Unit(cz_units["e_cz"])
         if not pgcs:
-            return _empty_cf4pp_inputs()
+            return _empty_cf4pp_inputs(ra_unit, dec_unit, cz_unit, e_cz_unit)
         rows = self._storage.query(
             """
             SELECT o.pgc, o.ra, o.dec, c.cz, c.e_cz
@@ -605,14 +627,14 @@ class Repository(postgres.TransactionalPGRepository):
             params=[pgcs],
         )
         if not rows:
-            return _empty_cf4pp_inputs()
+            return _empty_cf4pp_inputs(ra_unit, dec_unit, cz_unit, e_cz_unit)
         return table.QTable(
             {
                 "pgc": np.asarray([int(row["pgc"]) for row in rows], dtype=np.int64),
-                "ra": np.asarray([float(row["ra"]) for row in rows], dtype=np.float64),
-                "dec": np.asarray([float(row["dec"]) for row in rows], dtype=np.float64),
-                "cz": np.asarray([float(row["cz"]) for row in rows], dtype=np.float64),
-                "e_cz": np.asarray([float(row["e_cz"]) for row in rows], dtype=np.float64),
+                "ra": u.Quantity([float(row["ra"]) for row in rows], ra_unit),
+                "dec": u.Quantity([float(row["dec"]) for row in rows], dec_unit),
+                "cz": u.Quantity([float(row["cz"]) for row in rows], cz_unit),
+                "e_cz": u.Quantity([float(row["e_cz"]) for row in rows], e_cz_unit),
             },
             copy=False,
         )
