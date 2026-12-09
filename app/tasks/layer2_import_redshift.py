@@ -8,15 +8,22 @@ from astropy import units as u
 
 from app.catalogs import layer2
 from app.lib import astronomy
+from app.lib.physics import velocity as phys
 from app.tasks import layer2_common, logging
 
-Apex = astronomy.Apex
-APEXES = astronomy.APEXES
+DEFAULT_E_CZ = u.Quantity(100, u.Unit("km/s"))
 
 
 def aggregate_redshift(tbl: table.QTable) -> table.QTable:
     work = layer2_common.exclude_compilations_with_primary(tbl)
 
+    e_cz = work["e_cz"]
+    values = np.asarray(e_cz.value, dtype=float)
+    work["e_cz"] = u.Quantity(
+        np.where(np.isfinite(values), values, float(DEFAULT_E_CZ.to_value(e_cz.unit))),
+        e_cz.unit,
+        copy=False,
+    )
     work["w_cz"] = 1.0 / work["e_cz"] ** 2
     work["cz_w"] = work["cz"] * work["w_cz"]
 
@@ -35,7 +42,7 @@ def aggregate_redshift(tbl: table.QTable) -> table.QTable:
 def build_velocity_rows(
     agg: table.QTable,
     icrs: table.QTable,
-    apexes: dict[str, Apex],
+    apexes: dict[str, phys.Apex],
 ) -> table.QTable:
     empty = _empty_velocity_rows()
     if len(agg) == 0 or len(icrs) == 0 or len(apexes) == 0:
@@ -60,34 +67,34 @@ def build_velocity_rows(
     lon, lat = astronomy.equatorial_to_galactic_radians(ra, dec)
     e_lon = np.deg2rad(e_ra)
     e_lat = np.deg2rad(e_dec)
-    cz = _column_values(agg["cz"], "km/s")[matched]
-    e_cz = _column_values(agg["e_cz"], "km/s")[matched]
+    cz = agg["cz"][matched]
+    e_cz = agg["e_cz"][matched]
 
     keys = list(apexes)
-    velocities = np.empty((len(cz), len(keys)))
-    errors = np.empty((len(cz), len(keys)))
+    velocities = np.empty((len(np.asarray(cz)), len(keys)))
+    errors = np.empty((len(np.asarray(cz)), len(keys)))
+    lon_q = u.Quantity(lon, u.Unit("rad"))
+    lat_q = u.Quantity(lat, u.Unit("rad"))
+    e_lon_q = u.Quantity(e_lon, u.Unit("rad"))
+    e_lat_q = u.Quantity(e_lat, u.Unit("rad"))
     for index, key in enumerate(keys):
-        apex = apexes[key]
-        velocities[:, index], errors[:, index] = astronomy.velocity_wr_apex(
+        velocity, error = phys.velocity_wrt_apex(
             cz,
-            lon,
-            lat,
-            apex.vel,
-            np.deg2rad(apex.lon),
-            np.deg2rad(apex.lat),
-            e_cz,
-            e_lon,
-            e_lat,
-            apex.e_vel,
-            np.deg2rad(apex.e_lon),
-            np.deg2rad(apex.e_lat),
+            lon_q,
+            lat_q,
+            apexes[key],
+            e_cz=e_cz,
+            e_lon=e_lon_q,
+            e_lat=e_lat_q,
         )
+        velocities[:, index] = np.asarray(velocity.to_value(u.Unit("km/s")), dtype=float)
+        errors[:, index] = np.asarray(error.to_value(u.Unit("km/s")), dtype=float)
 
     kms = u.Unit("km/s")
     return table.QTable(
         {
             "pgc": np.repeat(agg_pgc[matched], len(keys)),
-            "apex": np.tile(np.asarray(keys, dtype=str), len(cz)),
+            "apex": np.tile(np.asarray(keys, dtype=str), len(np.asarray(cz))),
             "v": u.Quantity(velocities.reshape(-1), kms),
             "e_v": u.Quantity(errors.reshape(-1), kms),
         }
@@ -139,7 +146,7 @@ class Layer2ImportRedshiftTask(layer2_common.Layer2CatalogImportTask):
     def _save_velocities(self, agg: table.QTable) -> None:
         pgcs = [int(pgc) for pgc in agg["pgc"]]
         icrs = self.repository.get_layer2_icrs(pgcs)
-        velocities = build_velocity_rows(agg, icrs, APEXES)
+        velocities = build_velocity_rows(agg, icrs, phys.APEXES)
         self.repository.save("layer2.corrected_cz", velocities, delete_pgcs=pgcs)
 
     def run(self) -> None:

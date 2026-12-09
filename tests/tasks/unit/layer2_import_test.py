@@ -1,11 +1,13 @@
 import datetime
 from unittest import mock
 
+import numpy as np
 import pytest
 import structlog
 from astropy import table
 from astropy import units as u
 
+from app.lib.physics import velocity as phys
 from app.tasks import (
     interface,
     layer2_common,
@@ -164,13 +166,20 @@ def _geometry_table(
     waveref: list[float],
     datatype: list[str],
     kind: list[str],
+    e_a: list[float] | None = None,
+    e_b: list[float] | None = None,
+    e_pa: list[float] | None = None,
 ) -> table.QTable:
+    n = len(pgc)
     return table.QTable(
         {
             "pgc": pgc,
-            "a": a,
-            "b": b,
-            "pa": pa,
+            "a": u.Quantity(a, u.Unit("arcsec")),
+            "e_a": u.Quantity(e_a if e_a is not None else [np.nan] * n, u.Unit("arcsec")),
+            "b": u.Quantity(b, u.Unit("arcsec")),
+            "e_b": u.Quantity(e_b if e_b is not None else [np.nan] * n, u.Unit("arcsec")),
+            "pa": u.Quantity(pa, u.Unit("deg")),
+            "e_pa": u.Quantity(e_pa if e_pa is not None else [np.nan] * n, u.Unit("deg")),
             "band": band,
             "waveref": waveref,
             "datatype": datatype,
@@ -277,6 +286,28 @@ def test_aggregate_geometry_drops_non_optical() -> None:
     assert float(agg["a25"][0]) == pytest.approx(10.0)
 
 
+def test_aggregate_geometry_uses_inverse_variance_weights() -> None:
+    agg = layer2_import_geometry.aggregate_geometry(
+        _geometry_table(
+            [1, 1],
+            [10.0, 30.0],
+            [5.0, 15.0],
+            [20.0, 40.0],
+            ["B", "B"],
+            [4400.0, 4400.0],
+            ["regular", "regular"],
+            ["d25", "d25"],
+            e_a=[1.0, 3.0],
+            e_b=[1.0, 3.0],
+            e_pa=[1.0, 3.0],
+        )
+    )
+    assert float(agg["a25"][0]) == pytest.approx(12.0)
+    assert float(agg["b25"][0]) == pytest.approx(6.0)
+    assert float(agg["pa25"][0]) == pytest.approx(22.0, abs=0.2)
+    assert float(agg["pa25"][0]) < 30.0
+
+
 def test_morphology_null_uncertainties() -> None:
     agg = layer2_import_morphology.aggregate_morphology(
         _morphology_table(
@@ -362,8 +393,17 @@ def _velocity_inputs() -> tuple[table.QTable, table.QTable]:
     return agg, icrs
 
 
-def _zero_apexes(*names: str) -> dict[str, layer2_import_redshift.Apex]:
-    apex = layer2_import_redshift.Apex(lon=0.0, e_lon=0.0, lat=0.0, e_lat=0.0, vel=0.0, e_vel=0.0)
+def _zero_apexes(*names: str) -> dict[str, phys.Apex]:
+    deg = u.Unit("deg")
+    kms = u.Unit("km/s")
+    apex = phys.Apex(
+        lon=0.0 * deg,
+        e_lon=0.0 * deg,
+        lat=0.0 * deg,
+        e_lat=0.0 * deg,
+        vel=0.0 * kms,
+        e_vel=0.0 * kms,
+    )
     return dict.fromkeys(names, apex)
 
 

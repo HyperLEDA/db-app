@@ -2,10 +2,12 @@ import pathlib
 
 import numpy as np
 import requests
+from astropy import units as u
 
 from app.fieldapi import config as fieldapi_config
 from app.fieldapi.providers import interface as provider_interface
 from app.lib import astronomy
+from app.lib.physics import velocity as phys
 from app.specs import fieldapi as spec
 
 DOWNLOAD_HEADERS = {
@@ -137,13 +139,33 @@ class CF4PPProvider(provider_interface.DistanceProvider):
         dec_deg = np.array([target.dec_deg for target in targets], dtype=np.float64)
         redshift = np.array([target.z for target in targets], dtype=np.float64)
         redshift_error = np.array([target.e_z for target in targets], dtype=np.float64)
-        velocity_kms, sigma_v_obs = astronomy.heliocentric_z_to_cmb_velocity_with_error_kms(
+        lon, lat = astronomy.equatorial_to_galactic_radians(ra_deg, dec_deg)
+        zeros = np.zeros(redshift.shape, dtype=float)
+        cmb = phys.APEXES["cmb"]
+        # Propagate redshift measurement error only; apex-parameter errors are zeroed.
+        apex = phys.Apex(
+            lon=cmb.lon,
+            lat=cmb.lat,
+            vel=cmb.vel,
+            e_lon=0.0 * u.Unit("deg"),
+            e_lat=0.0 * u.Unit("deg"),
+            e_vel=0.0 * u.Unit("km/s"),
+        )
+        velocity, error = phys.velocity_wrt_apex(
+            phys.heliocentric_z_to_cz(u.Quantity(redshift, u.dimensionless_unscaled)),
+            u.Quantity(lon, u.Unit("rad")),
+            u.Quantity(lat, u.Unit("rad")),
+            apex,
+            e_cz=phys.heliocentric_z_to_cz(u.Quantity(redshift_error, u.dimensionless_unscaled)),
+            e_lon=u.Quantity(zeros, u.Unit("rad")),
+            e_lat=u.Quantity(zeros, u.Unit("rad")),
+        )
+        return self.distances_for_cmb_velocity(
             ra_deg,
             dec_deg,
-            redshift,
-            redshift_error,
+            np.asarray(velocity.to_value(u.Unit("km/s")), dtype=float),
+            np.asarray(error.to_value(u.Unit("km/s")), dtype=float),
         )
-        return self.distances_for_cmb_velocity(ra_deg, dec_deg, velocity_kms, sigma_v_obs)
 
     def distances_for_cmb_velocity(
         self,

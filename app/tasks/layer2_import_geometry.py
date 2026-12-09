@@ -1,18 +1,22 @@
 import datetime
-import math
-from typing import final
+from typing import cast, final
 
 import numpy as np
 import structlog
 from astropy import table
+from astropy import units as u
 
 from app.catalogs import layer2
+from app.lib.physics import geometry as phys
 from app.tasks import layer2_common, logging
 
 _OPTICAL_WAVEREF_MAX_A = 15000.0
 _B_BAND = "B"
 _D25 = "d25"
 _RE = "re"
+
+DEFAULT_E_AXIS = u.Quantity(10.0, u.Unit("arcsec"))
+DEFAULT_E_PA = u.Quantity(10.0, u.Unit("deg"))
 
 _EMPTY = {
     "pgc": [],
@@ -25,16 +29,15 @@ _EMPTY = {
 }
 
 
-def circular_mean_pa(values: np.ndarray) -> float:
-    doubled = np.deg2rad(np.asarray(values, dtype=float) * 2.0)
-    angle = math.atan2(float(np.mean(np.sin(doubled))), float(np.mean(np.cos(doubled))))
-    pa = math.degrees(angle) / 2.0
-    pa = math.fmod(pa, 180.0)
-    if pa < 0.0:
-        pa += 180.0
-    if pa >= 180.0:
-        return 0.0
-    return pa
+def _fill_errors(errors: u.Quantity, default: u.Quantity) -> u.Quantity:
+    values = np.asarray(errors.value, dtype=float)
+    filled = np.where(np.isfinite(values), values, float(default.to_value(errors.unit)))
+    return u.Quantity(filled, errors.unit, copy=False)
+
+
+def _inverse_variance_mean(values: u.Quantity, errors: u.Quantity) -> float:
+    weight = 1.0 / errors**2
+    return float((np.sum(values * weight) / np.sum(weight)).value)
 
 
 def _mean_axes(work: table.QTable, *, prefer_b: bool) -> tuple[float, float, float] | None:
@@ -48,10 +51,17 @@ def _mean_axes(work: table.QTable, *, prefer_b: bool) -> tuple[float, float, flo
         b_rows = filtered[bands == _B_BAND]
         if len(b_rows) > 0:
             filtered = b_rows
+
+    a = cast(u.Quantity, filtered["a"])
+    b = cast(u.Quantity, filtered["b"])
+    pa = cast(u.Quantity, filtered["pa"])
+    e_a = cast(u.Quantity, filtered["e_a"])
+    e_b = cast(u.Quantity, filtered["e_b"])
+    e_pa = cast(u.Quantity, filtered["e_pa"])
     return (
-        float(np.mean(np.asarray(filtered["a"], dtype=float))),
-        float(np.mean(np.asarray(filtered["b"], dtype=float))),
-        circular_mean_pa(np.asarray(filtered["pa"], dtype=float)),
+        _inverse_variance_mean(a, e_a),
+        _inverse_variance_mean(b, e_b),
+        float(phys.circular_mean_pa(pa, e_pa).value),
     )
 
 
@@ -63,7 +73,12 @@ def aggregate_geometry(tbl: table.QTable) -> table.QTable:
     if len(optical) == 0:
         return table.QTable(_EMPTY)
 
-    grouped = optical.group_by("pgc")
+    work = table.QTable(optical, copy=True)
+    work["e_a"] = _fill_errors(cast(u.Quantity, work["e_a"]), DEFAULT_E_AXIS)
+    work["e_b"] = _fill_errors(cast(u.Quantity, work["e_b"]), DEFAULT_E_AXIS)
+    work["e_pa"] = _fill_errors(cast(u.Quantity, work["e_pa"]), DEFAULT_E_PA)
+
+    grouped = work.group_by("pgc")
     pgcs: list[int] = []
     a25s: list[float | None] = []
     b25s: list[float | None] = []

@@ -1,92 +1,42 @@
 import datetime
-import math
 from typing import final
 
 import numpy as np
 import structlog
 from astropy import table
+from astropy import units as u
 
 from app.catalogs import layer2
+from app.lib.physics import photometry as phys
 from app.tasks import layer2_common, logging
 
-LANDOLT_B_A_EBV = 3.626
-_C = 0.04
-_MAG_MIN = -5.0
-_MAG_MAX = 40.0
-_E_MAG_MIN = 0.0
-_E_MAG_MAX = 20.0
+_E_MAG_MIN = u.Quantity(0.0, u.Unit("mag"))
+_E_MAG_MAX = u.Quantity(20.0, u.Unit("mag"))
 
 _EMPTY = {"pgc": [], "band": [], "mag": [], "e_mag": []}
-
-
-def bottinelli_ai(t: float | None, a25: float | None, b25: float | None) -> float | None:
-    if (
-        t is None
-        or a25 is None
-        or b25 is None
-        or not math.isfinite(t)
-        or not math.isfinite(a25)
-        or not math.isfinite(b25)
-    ):
-        return None
-    if a25 <= 0 or b25 <= 0:
-        return None
-    if t < -5.0:
-        return 0.0
-    ak1 = min(1.0, 0.754 * 10 ** (-0.2 * t))
-    ak2 = 0.12 - 0.007 * t if t < 0.0 else 0.094
-    ratio = a25 / b25
-    exponent = 2.0 * _C * ((1.0 / (5.0 * ak2)) + 1.0) - 1.0
-    argument = ak1 + (1.0 - ak1) * ratio**exponent
-    if argument <= 0.0:
-        return 0.0
-    return max(0.0, -2.5 * math.log10(argument))
-
-
-def _as_float(column: table.Column) -> np.ndarray:
-    return np.ma.filled(np.ma.asarray(column, dtype=float), np.nan).astype(float, copy=False)
 
 
 def correct_photometry(tbl: table.QTable) -> table.QTable:
     if len(tbl) == 0:
         return table.QTable(_EMPTY)
 
-    ebv = _as_float(tbl["ebv"])
-    a_ebv = _as_float(tbl["a_ebv"])
-    mag = _as_float(tbl["mag"])
-    keep = np.isfinite(ebv) & np.isfinite(a_ebv) & np.isfinite(mag)
+    corrected = phys.correct_photometry(
+        tbl["mag"],
+        tbl["ebv"],
+        tbl["a_ebv"],
+        tbl["t"],
+        tbl["a25"],
+        tbl["b25"],
+    )
+    e_mag = tbl["e_mag"]
+    keep = np.isfinite(corrected) & (e_mag > _E_MAG_MIN) & (e_mag < _E_MAG_MAX)
     if not np.any(keep):
         return table.QTable(_EMPTY)
 
-    t = _as_float(tbl["t"])
-    a25 = _as_float(tbl["a25"])
-    b25 = _as_float(tbl["b25"])
-    ai_b = np.full(len(tbl), np.nan, dtype=float)
-    for index in np.flatnonzero(keep):
-        ai = bottinelli_ai(
-            None if not np.isfinite(t[index]) else float(t[index]),
-            None if not np.isfinite(a25[index]) else float(a25[index]),
-            None if not np.isfinite(b25[index]) else float(b25[index]),
-        )
-        if ai is not None:
-            ai_b[index] = ai
-
-    keep &= np.isfinite(ai_b)
-    if not np.any(keep):
-        return table.QTable(_EMPTY)
-
-    corrected = mag - a_ebv * ebv - ai_b * a_ebv / LANDOLT_B_A_EBV
-    e_mag = _as_float(tbl["e_mag"])
-    keep &= (corrected > _MAG_MIN) & (corrected < _MAG_MAX) & (e_mag > _E_MAG_MIN) & (e_mag < _E_MAG_MAX)
-    if not np.any(keep):
-        return table.QTable(_EMPTY)
-
-    bands = np.asarray(tbl["band"], dtype=str)
-    pgcs = np.asarray(tbl["pgc"], dtype=np.int64)
     return table.QTable(
         {
-            "pgc": pgcs[keep],
-            "band": bands[keep],
+            "pgc": np.asarray(tbl["pgc"], dtype=np.int64)[keep],
+            "band": np.asarray(tbl["band"], dtype=str)[keep],
             "mag": corrected[keep],
             "e_mag": e_mag[keep],
         }
