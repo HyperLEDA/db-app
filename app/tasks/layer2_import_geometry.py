@@ -15,6 +15,9 @@ _B_BAND = "B"
 _D25 = "d25"
 _RE = "re"
 
+DEFAULT_E_AXIS = u.Quantity(10.0, u.Unit("arcsec"))
+DEFAULT_E_PA = u.Quantity(10.0, u.Unit("deg"))
+
 _EMPTY = {
     "pgc": [],
     "a25": [],
@@ -24,6 +27,12 @@ _EMPTY = {
     "b_re": [],
     "pa_re": [],
 }
+
+
+def _fill_errors(errors: u.Quantity, default: u.Quantity) -> u.Quantity:
+    values = np.asarray(errors.value, dtype=float)
+    filled = np.where(np.isfinite(values), values, float(default.to_value(errors.unit)))
+    return u.Quantity(filled, errors.unit, copy=False)
 
 
 def _inverse_variance_mean(values: u.Quantity, errors: u.Quantity) -> float:
@@ -64,7 +73,12 @@ def aggregate_geometry(tbl: table.QTable) -> table.QTable:
     if len(optical) == 0:
         return table.QTable(_EMPTY)
 
-    grouped = optical.group_by("pgc")
+    work = table.QTable(optical, copy=True)
+    work["e_a"] = _fill_errors(cast(u.Quantity, work["e_a"]), DEFAULT_E_AXIS)
+    work["e_b"] = _fill_errors(cast(u.Quantity, work["e_b"]), DEFAULT_E_AXIS)
+    work["e_pa"] = _fill_errors(cast(u.Quantity, work["e_pa"]), DEFAULT_E_PA)
+
+    grouped = work.group_by("pgc")
     pgcs: list[int] = []
     a25s: list[float | None] = []
     b25s: list[float | None] = []

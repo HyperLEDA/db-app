@@ -260,7 +260,7 @@ def test_import_photometry_saves_averaged_bands(
     assert set(by_band) == {"B", "V"}
     assert float(by_band["V"]["mag"]) == pytest.approx(13.0)
     assert float(by_band["B"]["mag"]) == pytest.approx(15.0)
-    assert float(by_band["B"]["e_mag"]) == pytest.approx(repository.DEFAULT_E_MAG)
+    assert float(by_band["B"]["e_mag"]) == pytest.approx(layer2_import_photometry.DEFAULT_E_MAG)
 
 
 def test_import_corrected_photometry_applies_galactic_and_internal(

@@ -9,6 +9,8 @@ from app.catalogs import layer2
 from app.lib.storage import enums
 from app.tasks import layer2_common, logging
 
+DEFAULT_E_MAG = 0.3
+
 _EMPTY = {"pgc": [], "band": [], "mag": [], "e_mag": []}
 
 
@@ -56,11 +58,13 @@ def aggregate_photometry(tbl: table.QTable) -> table.QTable:
     if len(kept) == 0:
         return table.QTable(_EMPTY)
 
+    e_mag = np.asarray(kept["e_mag"], dtype=float)
+    e_mag = np.where(np.isfinite(e_mag), e_mag, DEFAULT_E_MAG)
     return _average_by_pgc_band(
         np.asarray(kept["pgc"], dtype=np.int64),
         np.asarray(kept["band"], dtype=str),
         np.asarray(kept["mag"], dtype=float),
-        np.asarray(kept["e_mag"], dtype=float),
+        e_mag,
     )
 
 

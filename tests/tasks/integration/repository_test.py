@@ -475,32 +475,6 @@ def test_prune_and_migration_backfill(storage: postgres.PgStorage, repo: reposit
     ]
 
 
-def test_get_new_photometry_records_defaults_null_e_mag(
-    repo: repository.Repository,
-    storage: postgres.PgStorage,
-) -> None:
-    _get_table(storage, "phot_table")
-    layer_seed.register_records(storage, "phot_table", ["r1", "r2"])
-    layer_seed.register_pgcs(storage, [10, 20])
-    layer_seed.upsert_pgc(storage, {"r1": 10, "r2": 20})
-    layer_seed.save_structured_data(
-        storage,
-        layer1.PhotometryTotalCatalogObject.layer1_table(),
-        ["band", "mag", "e_mag", "method"],
-        ["r1", "r2"],
-        [["V", 12.5, 0.1, "psf"], ["B", 14.0, None, "psf"]],
-        conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
-    )
-
-    result = repo.get_new_photometry_records(datetime.datetime.fromtimestamp(0, tz=datetime.UTC), limit=10, offset=0)
-
-    by_pgc = {
-        int(pgc): (str(band), float(mag), float(e_mag))
-        for pgc, band, mag, e_mag in zip(result["pgc"], result["band"], result["mag"], result["e_mag"], strict=True)
-    }
-    assert by_pgc == {10: ("V", 12.5, 0.1), 20: ("B", 14.0, 0.3)}
-
-
 @pytest.mark.parametrize("bulk_threshold", [2_000, 1])
 def test_iter_new_photometry_batches_small_and_bulk_modes(
     repo: repository.Repository,
@@ -520,7 +494,7 @@ def test_iter_new_photometry_batches_small_and_bulk_modes(
         ["r10a", "r10b", "r20", "r30"],
         [
             ["V", 12.0, 0.1, "psf"],
-            ["B", 13.0, None, "model"],
+            ["B", 13.0, 0.3, "model"],
             ["V", 14.0, 0.2, "psf"],
             ["R", 15.0, 0.15, "psf"],
         ],
