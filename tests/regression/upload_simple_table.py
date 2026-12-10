@@ -597,7 +597,7 @@ def layer2_import():
     task = tasks.get_task(
         "layer2-import",
         log,
-        {"batch_size": OBJECTS_NUM // 5, "silent": True},
+        {"batch_size": OBJECTS_NUM // 5},
     )
     cfg = tasks.Config()
     task.prepare(cfg)

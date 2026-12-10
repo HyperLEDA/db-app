@@ -1,7 +1,7 @@
 import pydantic_settings as settings
 import structlog
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.grpc import trace_exporter
+from opentelemetry.exporter.otlp.proto.http import trace_exporter
 from opentelemetry.instrumentation.psycopg import PsycopgInstrumentor
 from opentelemetry.sdk import trace as sdk_trace
 from opentelemetry.sdk.resources import Resource
@@ -17,7 +17,7 @@ _setup_done = False
 class TracingConfig(config.ConfigSettings):
     model_config = settings.SettingsConfigDict(env_prefix="TRACING_")
 
-    endpoint: str = "localhost:4317"
+    endpoint: str = "http://localhost:4318/v1/traces"
     enabled: bool = False
 
 
@@ -32,9 +32,7 @@ def setup_tracing(service_name: str, cfg: TracingConfig) -> None:
     provider = sdk_trace.TracerProvider(
         resource=Resource.create({"service.name": service_name}),
     )
-    provider.add_span_processor(
-        BatchSpanProcessor(trace_exporter.OTLPSpanExporter(endpoint=cfg.endpoint, insecure=True))
-    )
+    provider.add_span_processor(BatchSpanProcessor(trace_exporter.OTLPSpanExporter(endpoint=cfg.endpoint)))
     trace.set_tracer_provider(provider)
 
     PsycopgInstrumentor().instrument()

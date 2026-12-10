@@ -146,7 +146,6 @@ def run_task(
     params: dict[str, Any] = {
         "batch_size": int(batch_size),
         "dry_run": bool(dry_run),
-        "silent": True,
         "cleanup_orphans": bool(cleanup_orphans),
     }
     if since is not None:

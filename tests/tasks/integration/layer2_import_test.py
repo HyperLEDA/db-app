@@ -183,7 +183,7 @@ def test_watermark_dry_run_and_late_change_log(
     repo: repository.Repository,
     layer2_import_task: layer2_import.Layer2ImportTask,
 ) -> None:
-    dry = layer2_import.Layer2ImportTask(structlog.get_logger(), dry_run=True, silent=True)
+    dry = layer2_import.Layer2ImportTask(structlog.get_logger(), dry_run=True)
     dry.pg_storage = storage
     dry.repository = repo
     dry.fieldapi_client = _ConstantEbv()
@@ -245,7 +245,7 @@ def test_import_photometry_saves_averaged_bands(
         conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
     )
 
-    task = layer2_import_photometry.Layer2ImportPhotometryTask(structlog.get_logger(), silent=True)
+    task = layer2_import_photometry.Layer2ImportPhotometryTask(structlog.get_logger())
     task.prepare(tasks.Config(storage=pg_storage.config))
     try:
         task.run()
@@ -299,7 +299,7 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
     )
     storage.exec("INSERT INTO common.pgc_changes (pgc) VALUES (%s), (%s)", params=[8810, 8811])
 
-    task = layer2_import_corrected_photometry.Layer2ImportCorrectedPhotometryTask(structlog.get_logger(), silent=True)
+    task = layer2_import_corrected_photometry.Layer2ImportCorrectedPhotometryTask(structlog.get_logger())
     task.prepare(tasks.Config(storage=pg_storage.config))
     try:
         task.run()
