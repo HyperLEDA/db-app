@@ -3,9 +3,9 @@ module.exports = {
   connection: {
     host: process.env.PGHOST ?? "localhost",
     port: Number(process.env.PGPORT ?? 6432),
-    user: process.env.PGUSER ?? "hyperleda",
+    user: process.env.PGUSER ?? "leda",
     password: process.env.PGPASSWORD ?? "password",
-    database: process.env.PGDATABASE ?? "hyperleda",
+    database: process.env.PGDATABASE ?? "leda",
   },
   schemas: [
     { name: "common" },

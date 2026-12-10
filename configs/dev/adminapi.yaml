@@ -11,8 +11,8 @@ storage:
   endpoint: localhost
   # endpoint: host.docker.internal # if inside a docker container
   port: 6432
-  dbname: hyperleda
-  user: hyperleda
+  dbname: leda
+  user: leda
   password: password
 
 clients:

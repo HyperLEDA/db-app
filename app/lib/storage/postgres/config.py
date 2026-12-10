@@ -8,8 +8,8 @@ class PgStorageConfig(config.ConfigSettings):
 
     endpoint: str = "localhost"
     port: int = 6432
-    dbname: str = "hyperleda"
-    user: str = "hyperleda"
+    dbname: str = "leda"
+    user: str = "leda"
     password: str = "password"
 
     def get_dsn(self) -> str:

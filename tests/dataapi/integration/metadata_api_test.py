@@ -33,7 +33,7 @@ def reader_storage(pg_storage: PostgresTestStorage, log: structlog.stdlib.BoundL
     reader_config = postgres.PgStorageConfig(
         endpoint=pg_storage.config.endpoint,
         port=pg_storage.config.port,
-        user="hyperleda_reader",
+        user="leda_reader",
         password="password",
         dbname=pg_storage.config.dbname,
     )

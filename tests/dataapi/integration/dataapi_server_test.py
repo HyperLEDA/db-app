@@ -41,7 +41,7 @@ def dataapi_server(pg_storage: PostgresTestStorage) -> Generator[DataAPIServer]:
     os.environ["SERVER_PORT"] = str(server_port)
     os.environ["STORAGE_ENDPOINT"] = "localhost"
     os.environ["STORAGE_PORT"] = str(pg_storage.port)
-    os.environ["STORAGE_USER"] = "hyperleda_reader"
+    os.environ["STORAGE_USER"] = "leda_reader"
     os.environ["STORAGE_PASSWORD"] = "password"
 
     logger.info("starting server", port=server_port)
