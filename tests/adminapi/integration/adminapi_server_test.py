@@ -53,8 +53,6 @@ def adminapi_server(pg_storage: PostgresTestStorage) -> Generator[AdminAPIServer
             "uv",
             "run",
             "adminapi",
-            "-c",
-            "configs/dev/adminapi.yaml",
         ],
         stdout=stdout_file,
         stderr=stderr_file,

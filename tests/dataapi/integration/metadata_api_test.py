@@ -1,4 +1,3 @@
-import pathlib
 from collections.abc import Generator
 from unittest import mock
 
@@ -7,20 +6,14 @@ import pytest
 import structlog
 from starlette import testclient
 
-import app.dataapi.command as dataapi_command
 from app.dataapi import domain, repository
 from app.dataapi.presentation.server import Server
 from app.lib.storage import enums, postgres
+from app.lib.web.server import config as server_config
 from app.specs import fieldapi as fieldapi_spec
 from tests.lib.postgres import PostgresTestStorage
 
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
-
-
-@pytest.fixture(scope="module")
-def dataapi_config() -> dataapi_command.Config:
-    cfg_path = pathlib.Path(__file__).resolve().parents[3] / "configs" / "dev" / "dataapi.yaml"
-    return dataapi_command.parse_config(str(cfg_path))
 
 
 @pytest.fixture(scope="module")
@@ -46,14 +39,13 @@ def reader_storage(pg_storage: PostgresTestStorage, log: structlog.stdlib.BoundL
 @pytest.fixture
 def client(
     reader_storage: postgres.PgStorage,
-    dataapi_config: dataapi_command.Config,
     log: structlog.stdlib.BoundLogger,
 ) -> testclient.TestClient:
     actions = domain.Actions(
         repo=repository.Repository(reader_storage, log),
         fieldapi_client=mock.create_autospec(fieldapi_spec.FieldAPIClient),
     )
-    return testclient.TestClient(Server(actions, dataapi_config.server, log).app)
+    return testclient.TestClient(Server(actions, server_config.ServerConfig(), log).app)
 
 
 def test_tap_sync_basic(client: testclient.TestClient) -> None:

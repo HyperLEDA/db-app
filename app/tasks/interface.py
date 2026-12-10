@@ -25,7 +25,7 @@ class WorkerConfig(config.ConfigSettings):
 
 
 class Config(config.ConfigSettings):
-    storage: postgres.PgStorageConfig = postgres.PgStorageConfig()
+    storage: postgres.PgStorageConfig = pydantic.Field(default_factory=postgres.PgStorageConfig.from_env)
     fieldapi: FieldAPIConfig = pydantic.Field(default_factory=FieldAPIConfig)
     tracing: TracingConfig = pydantic.Field(default_factory=TracingConfig)
 

@@ -99,8 +99,12 @@ jobs:
       - name: Start AdminAPI server
         run: |
           docker run -d --name adminapi --network host \
-            -v "$PWD/configs:/configs:ro" \
-            local/adminapi:latest -c /configs/dev/adminapi.yaml
+            -e STORAGE_ENDPOINT=localhost \
+            -e STORAGE_PASSWORD=password \
+            -e CLIENTS_ADS_TOKEN=token \
+            -e AUTH_ENABLED=false \
+            -e TRACING_ENABLED=false \
+            local/adminapi:latest
 
       - name: Wait for AdminAPI
         run: |
@@ -118,8 +122,10 @@ jobs:
         run: |
           docker run -d --name dataapi --network host \
             -e SERVER_PORT=8081 \
-            -v "$PWD/configs:/configs:ro" \
-            local/dataapi:latest -c /configs/dev/dataapi.yaml
+            -e STORAGE_ENDPOINT=localhost \
+            -e STORAGE_PASSWORD=password \
+            -e TRACING_ENABLED=false \
+            local/dataapi:latest
 
       - name: Wait for DataAPI
         run: |

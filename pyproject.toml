@@ -25,7 +25,6 @@ adminapi = [
     "starlette>=1.6,<1.11",
     "uvicorn>=0.52.2,<0.56.0",
     "slowapi~=0.1.9",
-    "pyyaml~=6.0.2",
     "opentelemetry-instrumentation-fastapi~=0.65b0",
     "astroquery~=0.4.10",
 ]
@@ -34,7 +33,6 @@ dataapi = [
     "starlette>=1.6,<1.11",
     "uvicorn>=0.52.2,<0.56.0",
     "slowapi~=0.1.9",
-    "pyyaml~=6.0.2",
     "opentelemetry-instrumentation-fastapi~=0.65b0",
 ]
 fieldapi = [
@@ -42,7 +40,6 @@ fieldapi = [
     "starlette>=1.6,<1.11",
     "uvicorn>=0.52.2,<0.56.0",
     "slowapi~=0.1.9",
-    "pyyaml~=6.0.2",
     "opentelemetry-instrumentation-fastapi~=0.65b0",
     "dustmaps~=1.0.14",
 ]
@@ -79,7 +76,6 @@ dev = [
     "pytest>=9.1,<9.3",
     "pytest-xdist~=3.8.0",
     "basedpyright>=1.39,<1.41",
-    "types-pyyaml~=6.0.12.20260724",
     "pandas-stubs>=3.0,<3.2",
     "httpx2>=2.10,<2.18",
     "httpx>=0.28,<0.30",

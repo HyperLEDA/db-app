@@ -1,52 +1,48 @@
-from pathlib import Path
 from typing import final
 
 import pydantic
 import structlog
-import yaml
 
 from app.fieldapi import config as fieldapi_config
 from app.fieldapi import domain, presentation
 from app.fieldapi.providers import registry
 from app.lib import commands, config, tracing
 from app.lib.tracing import TracingConfig
-from app.lib.web import server
+from app.lib.web.server import config as server_config
 
 log: structlog.stdlib.BoundLogger = structlog.get_logger()
 
 
+def _default_server() -> server_config.ServerConfig:
+    return server_config.ServerConfig(port=8082)
+
+
 class Config(config.ConfigSettings):
-    server: server.ServerConfig
-    datasets: fieldapi_config.DatasetsConfig
+    server: server_config.ServerConfig = pydantic.Field(default_factory=_default_server)
+    datasets: fieldapi_config.DatasetsConfig = pydantic.Field(default_factory=fieldapi_config.DatasetsConfig)
     tracing: TracingConfig = pydantic.Field(default_factory=TracingConfig)
-
-
-def parse_config(path: str) -> Config:
-    data = yaml.safe_load(Path(path).read_text())
-    return Config(**data)
 
 
 @final
 class FieldAPICommand(commands.Command):
-    def __init__(self, config_path: str) -> None:
-        self.config_path = config_path
+    def __init__(self) -> None:
         self.dataset_registry: registry.DatasetRegistry | None = None
         self.app: presentation.Server | None = None
 
     def prepare(self) -> None:
-        self.config = parse_config(self.config_path)
+        cfg = Config()
 
-        tracing.setup_tracing("fieldapi", self.config.tracing)
+        tracing.setup_tracing("fieldapi", cfg.tracing)
 
         self.dataset_registry = registry.DatasetRegistry.from_config(
-            self.config.datasets.data_dir,
-            self.config.datasets.enabled,
+            cfg.datasets.data_dir,
+            cfg.datasets.enabled,
         )
 
         actions = domain.Actions(self.dataset_registry)
         self.app = presentation.Server(
             actions,
-            self.config.server,
+            cfg.server,
             log,
             auth_enabled=False,
         )
