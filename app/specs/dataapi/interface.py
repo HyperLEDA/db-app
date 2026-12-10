@@ -355,7 +355,7 @@ class QuerySimpleRequest(pydantic.BaseModel):
         return value
 
     @pydantic.model_validator(mode="after")
-    def _exclusive_filter(self) -> "QuerySimpleRequest":
+    def _exclusive_filter(self) -> QuerySimpleRequest:
         if (self.ra is None) != (self.dec is None):
             raise ValueError("ra and dec must be specified together")
         if (self.glon is None) != (self.glat is None):

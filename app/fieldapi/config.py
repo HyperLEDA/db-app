@@ -50,7 +50,7 @@ class DatasetsConfig(pydantic.BaseModel):
     enabled: list[DatasetConfig]
 
     @pydantic.model_validator(mode="after")
-    def validate_unique_dataset_ids(self) -> "DatasetsConfig":
+    def validate_unique_dataset_ids(self) -> DatasetsConfig:
         ids = [dataset.id for dataset in self.enabled]
         duplicates = {dataset_id for dataset_id in ids if ids.count(dataset_id) > 1}
         if duplicates:

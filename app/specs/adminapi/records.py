@@ -25,14 +25,14 @@ class GetRecordsRequest(pydantic.BaseModel):
     triage_status: CrossmatchTriageStatus | None = None
 
     @pydantic.model_validator(mode="after")
-    def check_exclusive_pgc_filter(self) -> "GetRecordsRequest":
+    def check_exclusive_pgc_filter(self) -> GetRecordsRequest:
         if self.pgc is not None:
             if any([self.record_id is not None, self.upload_status is not None, self.triage_status is not None]):
                 raise ValueError("When pgc filter is specified, no other filters are allowed.")
         return self
 
     @pydantic.model_validator(mode="after")
-    def check_upload_status_and_triage_status(self) -> "GetRecordsRequest":
+    def check_upload_status_and_triage_status(self) -> GetRecordsRequest:
         if self.upload_status == UploadStatus.UPLOADED and self.triage_status is not None:
             raise ValueError("When upload_status is UPLOADED, triage_status is not allowed.")
         return self

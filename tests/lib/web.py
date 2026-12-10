@@ -28,7 +28,7 @@ def wait_for_server(
             response = requests.get(url, timeout=request_timeout)
             if response.status_code == 200:
                 return
-        except (requests.RequestException, OSError):
+        except requests.RequestException, OSError:
             pass
 
         if process is not None:

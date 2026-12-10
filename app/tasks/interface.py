@@ -20,7 +20,7 @@ class WorkerConfig(config.ConfigSettings):
     docker_container_prefix: str
 
     @classmethod
-    def from_env(cls) -> "WorkerConfig":
+    def from_env(cls) -> WorkerConfig:
         return cls()  # pyright: ignore[reportCallIssue] - values come from TASKS_* env vars
 
 

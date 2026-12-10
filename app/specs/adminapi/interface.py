@@ -255,7 +255,7 @@ class SubmitCrossmatchSelection(pydantic.BaseModel):
     )
 
     @pydantic.model_validator(mode="after")
-    def check_outcomes(self) -> "SubmitCrossmatchSelection":
+    def check_outcomes(self) -> SubmitCrossmatchSelection:
         if not self.include_new and not self.include_existing:
             raise ValueError("at least one of include_new or include_existing must be true")
         if not self.include_existing:
@@ -376,7 +376,7 @@ class NewStatusPayload(pydantic.BaseModel):
     triage_statuses: list[enums.RecordTriageStatus | None] = []
 
     @pydantic.model_validator(mode="after")
-    def check_triage_length(self) -> "NewStatusPayload":
+    def check_triage_length(self) -> NewStatusPayload:
         if self.triage_statuses and len(self.triage_statuses) != len(self.record_ids):
             raise ValueError("triage_statuses must have the same length as record_ids")
         return self
@@ -388,7 +388,7 @@ class ExistingStatusPayload(pydantic.BaseModel):
     triage_statuses: list[enums.RecordTriageStatus | None] = []
 
     @pydantic.model_validator(mode="after")
-    def check_lengths(self) -> "ExistingStatusPayload":
+    def check_lengths(self) -> ExistingStatusPayload:
         if len(self.pgcs) != len(self.record_ids):
             raise ValueError("pgcs must have the same length as record_ids")
         if self.triage_statuses and len(self.triage_statuses) != len(self.record_ids):
@@ -402,7 +402,7 @@ class CollidedStatusPayload(pydantic.BaseModel):
     triage_statuses: list[enums.RecordTriageStatus | None] = []
 
     @pydantic.model_validator(mode="after")
-    def check_lengths_and_non_empty(self) -> "CollidedStatusPayload":
+    def check_lengths_and_non_empty(self) -> CollidedStatusPayload:
         if len(self.possible_matches) != len(self.record_ids):
             raise ValueError("possible_matches must have the same length as record_ids")
         for i, pm in enumerate(self.possible_matches):
@@ -419,7 +419,7 @@ class StatusesPayload(pydantic.BaseModel):
     collided: CollidedStatusPayload | None = None
 
     @pydantic.model_validator(mode="after")
-    def check_at_least_one(self) -> "StatusesPayload":
+    def check_at_least_one(self) -> StatusesPayload:
         if not any([self.new, self.existing, self.collided]):
             raise ValueError("at least one of new, existing, collided must be present")
         if self.new is not None and not self.new.record_ids:
@@ -452,7 +452,7 @@ class AssignRecordPgcsRequest(WriteRequest):
     assignments: list[RecordPgcAssignment] | None = None
 
     @pydantic.model_validator(mode="after")
-    def check_modes(self) -> "AssignRecordPgcsRequest":
+    def check_modes(self) -> AssignRecordPgcsRequest:
         has_record_ids = bool(self.record_ids)
         has_assignments = bool(self.assignments)
         if has_record_ids == has_assignments:
@@ -478,7 +478,7 @@ class MergePgcsMerge(pydantic.BaseModel):
     source_pgcs: list[int] = pydantic.Field(min_length=1)
 
     @pydantic.model_validator(mode="after")
-    def check_sources(self) -> "MergePgcsMerge":
+    def check_sources(self) -> MergePgcsMerge:
         if self.target_pgc in self.source_pgcs:
             raise ValueError("target_pgc must not appear in source_pgcs")
         if len(self.source_pgcs) != len(set(self.source_pgcs)):
@@ -490,7 +490,7 @@ class MergePgcsRequest(WriteRequest):
     merges: list[MergePgcsMerge] = pydantic.Field(min_length=1)
 
     @pydantic.model_validator(mode="after")
-    def check_batch(self) -> "MergePgcsRequest":
+    def check_batch(self) -> MergePgcsRequest:
         targets = [merge.target_pgc for merge in self.merges]
         if len(targets) != len(set(targets)):
             raise ValueError("duplicate target_pgc in merges")
