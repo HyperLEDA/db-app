@@ -333,22 +333,20 @@ class Repository(postgres.TransactionalPGRepository):
             FROM layer2.distance AS d
             JOIN distance.methods AS m ON m.id = d.method
             WHERE d.pgc = ANY(%s)
-            ORDER BY d.pgc, (m.indicator = 'redshift'), d.method
+            ORDER BY d.pgc
             """,
             params=[pgcs],
         )
-        result: dict[int, list[model.DistanceMeasurement]] = {}
+        result: dict[int, model.DistanceCatalog] = {}
         for row in rows:
             pgc = int(row["pgc"])
-            result.setdefault(pgc, []).append(
-                model.DistanceMeasurement(
-                    method=str(row["method"]),
-                    indicator=str(row["indicator"]),
-                    d=float(row["d"]),
-                    e_d=float(row["e_d"]),
-                )
+            result[pgc] = model.DistanceCatalog(
+                method=str(row["method"]),
+                indicator=str(row["indicator"]),
+                d=float(row["d"]),
+                e_d=float(row["e_d"]),
             )
-        return {pgc: model.DistanceCatalog(measurements=measurements) for pgc, measurements in result.items()}
+        return result
 
     def _query_band_photometry(self, relation: str, pgcs: list[int]) -> dict[int, model.PhotometryTotalCatalog]:
         if relation not in {"photometry", "corrected_photometry"}:

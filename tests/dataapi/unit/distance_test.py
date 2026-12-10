@@ -61,26 +61,26 @@ def test_calculate_distance_rejects_empty_targets() -> None:
         spec.CalculateDistanceRequest(targets=[])
 
 
-def test_query_response_includes_distance_measurements() -> None:
+def test_query_response_includes_distance() -> None:
     response = StructuredResponder.build_response(
         [
             model.Layer2Object(
                 pgc=1,
                 catalogs=model.Catalogs(
                     distance=model.DistanceCatalog(
-                        measurements=[
-                            model.DistanceMeasurement(method="TRGB", indicator="standard candle", d=10.0, e_d=0.4),
-                            model.DistanceMeasurement(method="CF4++", indicator="redshift", d=12.0, e_d=1.5),
-                        ]
+                        method="TRGB",
+                        indicator="standard candle",
+                        d=10.0,
+                        e_d=0.4,
                     )
                 ),
             )
         ]
     )
-    measurements = response.objects[0].catalogs.distance
-    assert measurements is not None
-    assert [(item.method, item.indicator) for item in measurements] == [
-        ("TRGB", "standard candle"),
-        ("CF4++", "redshift"),
-    ]
+    distance = response.objects[0].catalogs.distance
+    assert distance is not None
+    assert distance.method == "TRGB"
+    assert distance.indicator == "standard candle"
+    assert distance.d == 10.0
+    assert distance.e_d == 0.4
     assert response.schema_.units.distance.e_d == "Mpc"

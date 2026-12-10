@@ -177,7 +177,7 @@ class Catalogs(pydantic.BaseModel):
     notes: list[NoteEntry] | None = None
     photometry: list[PhotometryTotalMeasurement] | None = None
     corrected_photometry: list[PhotometryTotalMeasurement] | None = None
-    distance: list[DistanceMeasurement] | None = None
+    distance: DistanceMeasurement | None = None
 
 
 class PGCObject(pydantic.BaseModel):
