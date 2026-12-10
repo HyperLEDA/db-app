@@ -312,10 +312,10 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
     )
     by_key = {(int(row["pgc"]), str(row["band"])): row for row in rows}
     assert set(by_key) == {(8810, "g")}
-    a_ebv = float(
-        storage.query_one(
-            "SELECT a_ebv FROM photometry.reddening WHERE photsys = 'SDSS' AND filter = 'g' AND r_v = '3.1'"
-        )["a_ebv"]
+    a_ebv = next(
+        a_ebv
+        for photsys, filt, _lambda_eff, a_ebv in phys.F99_REDDENING_COEFFICIENTS
+        if photsys == "SDSS" and filt == "g"
     )
     expected = float(
         np.asarray(
@@ -323,7 +323,7 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
                 u.Quantity([15.0], u.Unit("mag")),
                 u.Quantity([0.1], u.Unit("mag")),
                 u.Quantity([a_ebv], u.dimensionless_unscaled),
-                u.Quantity([5.0], u.dimensionless_unscaled),
+                np.asarray([5.0], dtype=float),
                 u.Quantity([20.0], u.Unit("arcsec")),
                 u.Quantity([10.0], u.Unit("arcsec")),
             ).to_value(u.Unit("mag")),

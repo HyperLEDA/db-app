@@ -145,43 +145,19 @@ class Repository(postgres.TransactionalPGRepository):
         )
         return [int(row["id"]) for row in rows]
 
-    def list_reddening_systems(self, r_v: str = "3.1") -> list[repo_model.ReddeningPhotometricSystem]:
+    def list_photometric_systems(self, system_ids: list[str]) -> list[repo_model.PhotometricSystem]:
+        if not system_ids:
+            return []
         rows = self._storage.query(
             """
-            SELECT DISTINCT s.id, s.description
-            FROM photometry.reddening r
-            JOIN photometry.systems s ON s.id = r.photsys
-            WHERE r.r_v = %s::photometry.r_v_type
-            ORDER BY s.id
+            SELECT id, description
+            FROM photometry.systems
+            WHERE id = ANY(%s::text[])
+            ORDER BY id
             """,
-            params=[r_v],
+            params=[system_ids],
         )
-        return [
-            repo_model.ReddeningPhotometricSystem(
-                id=row["id"],
-                description=row["description"],
-            )
-            for row in rows
-        ]
-
-    def list_reddening(self, photsys: str, r_v: str = "3.1") -> list[repo_model.ReddeningCoefficient]:
-        rows = self._storage.query(
-            """
-            SELECT filter, lambda_eff, a_ebv
-            FROM photometry.reddening
-            WHERE photsys = %s AND r_v = %s::photometry.r_v_type
-            ORDER BY lambda_eff
-            """,
-            params=[photsys, r_v],
-        )
-        return [
-            repo_model.ReddeningCoefficient(
-                filter=row["filter"],
-                lambda_eff=float(row["lambda_eff"]),
-                a_ebv=float(row["a_ebv"]),
-            )
-            for row in rows
-        ]
+        return [repo_model.PhotometricSystem(id=str(row["id"]), description=str(row["description"])) for row in rows]
 
     def query_with_metadata(
         self,

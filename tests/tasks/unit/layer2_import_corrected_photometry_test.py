@@ -1,3 +1,4 @@
+import numpy as np
 from astropy import table
 from astropy import units as u
 
@@ -24,7 +25,7 @@ def _row(
             "mag": u.Quantity([mag], mag_unit),
             "e_mag": u.Quantity([e_mag], mag_unit),
             "ebv": u.Quantity([ebv if ebv is not None else float("nan")], mag_unit),
-            "t": u.Quantity([t if t is not None else float("nan")], u.dimensionless_unscaled),
+            "t": np.asarray([t if t is not None else float("nan")], dtype=float),
             "a25": u.Quantity([a25 if a25 is not None else float("nan")], arcsec),
             "b25": u.Quantity([b25 if b25 is not None else float("nan")], arcsec),
             "a_ebv": u.Quantity(
@@ -58,7 +59,7 @@ def test_correct_photometry_skips_non_finite_physics_inputs() -> None:
             "mag": u.Quantity([16.0, 12.0], mag_unit),
             "e_mag": u.Quantity([0.05, 0.05], mag_unit),
             "ebv": u.Quantity([0.1, 0.2], mag_unit),
-            "t": u.Quantity([5.0, float("nan")], u.dimensionless_unscaled),
+            "t": np.asarray([5.0, float("nan")], dtype=float),
             "a25": u.Quantity([20.0, float("nan")], arcsec),
             "b25": u.Quantity([10.0, float("nan")], arcsec),
             "a_ebv": u.Quantity([float("nan"), 3.303], u.dimensionless_unscaled),
@@ -70,4 +71,12 @@ def test_correct_photometry_skips_non_finite_physics_inputs() -> None:
 
 def test_correct_photometry_skips_bad_e_mag() -> None:
     corrected = layer2_import_corrected_photometry.correct_photometry(_row(e_mag=25.0))
+    assert len(corrected) == 0
+
+
+def test_correct_photometry_skips_out_of_range_corrected_mag() -> None:
+    # After subtracting large galactic extinction the corrected mag falls below -5.
+    corrected = layer2_import_corrected_photometry.correct_photometry(
+        _row(mag=22.770195, ebv=15.513574, a_ebv=4.239, t=5.0, a25=20.0, b25=10.0)
+    )
     assert len(corrected) == 0

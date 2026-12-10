@@ -10,6 +10,8 @@ from app.catalogs import layer2
 from app.lib.physics import photometry as phys
 from app.tasks import layer2_common, logging
 
+_MAG_MIN = u.Quantity(-5.0, u.Unit("mag"))
+_MAG_MAX = u.Quantity(40.0, u.Unit("mag"))
 _E_MAG_MIN = u.Quantity(0.0, u.Unit("mag"))
 _E_MAG_MAX = u.Quantity(20.0, u.Unit("mag"))
 
@@ -29,7 +31,13 @@ def correct_photometry(tbl: table.QTable) -> table.QTable:
         tbl["b25"],
     )
     e_mag = tbl["e_mag"]
-    keep = np.isfinite(corrected) & (e_mag > _E_MAG_MIN) & (e_mag < _E_MAG_MAX)
+    keep = (
+        np.isfinite(corrected)
+        & (corrected > _MAG_MIN)
+        & (corrected < _MAG_MAX)
+        & (e_mag > _E_MAG_MIN)
+        & (e_mag < _E_MAG_MAX)
+    )
     if not np.any(keep):
         return table.QTable(_EMPTY)
 
