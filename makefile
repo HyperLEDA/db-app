@@ -137,22 +137,35 @@ update-template:
 ## General targets
 
 adminapi:
-	uv run adminapi -c configs/dev/adminapi.yaml
+	STORAGE_ENDPOINT=localhost \
+	STORAGE_PASSWORD=password \
+	CLIENTS_ADS_TOKEN=token \
+	AUTH_ENABLED=false \
+	uv run adminapi
 
 adminapi-dev:
 	set -a && source .env.local && set +a && make adminapi
 
 adminapi-watch:
-	uv run watchfiles --filter python 'uv run adminapi -c configs/dev/adminapi.yaml' app
+	STORAGE_ENDPOINT=localhost \
+	STORAGE_PASSWORD=password \
+	CLIENTS_ADS_TOKEN=token \
+	AUTH_ENABLED=false \
+	uv run watchfiles --filter python 'uv run adminapi' app
 
 dataapi:
-	uv run dataapi -c configs/dev/dataapi.yaml
+	STORAGE_ENDPOINT=localhost \
+	STORAGE_PASSWORD=password \
+	uv run dataapi
 
 dataapi-watch:
-	SERVER_PORT=8081 uv run watchfiles --filter python 'uv run dataapi -c configs/dev/dataapi.yaml' app
+	STORAGE_ENDPOINT=localhost \
+	STORAGE_PASSWORD=password \
+	SERVER_PORT=8081 \
+	uv run watchfiles --filter python 'uv run dataapi' app
 
 fieldapi:
-	uv run fieldapi -c configs/dev/fieldapi.yaml
+	uv run fieldapi
 
 start-db:
 	docker-compose up -d
@@ -176,4 +189,6 @@ cleanup:
 		.coverage htmlcov
 
 test-regression:
+	STORAGE_ENDPOINT=localhost \
+	STORAGE_PASSWORD=$${POSTGRES_PASSWORD:-password} \
 	uv run tests.py regression-tests

@@ -1,18 +1,20 @@
-from pathlib import Path
 from typing import final
 
 import pydantic
 import structlog
-import yaml
 
 from app.dataapi import domain, presentation, repository
 from app.lib import commands, config, tracing
 from app.lib.storage import enums, postgres
 from app.lib.tracing import TracingConfig
-from app.lib.web import server
+from app.lib.web.server import config as server_config
 from app.specs import fieldapi as fieldapi_spec
 
 log: structlog.stdlib.BoundLogger = structlog.get_logger()
+
+
+def _default_storage() -> postgres.PgStorageConfig:
+    return postgres.PgStorageConfig.from_env(user="leda_reader")
 
 
 @final
@@ -22,13 +24,13 @@ class DataAPICommand(commands.Command):
     used to obtain the data stored in aggregated catalogs.
     """
 
-    def __init__(self, config_path: str) -> None:
-        self.config_path = config_path
+    def __init__(self) -> None:
+        self.config: Config | None = None
         self.pg_storage: postgres.PgStorage | None = None
         self.app: presentation.Server | None = None
 
-    def prepare(self):
-        self.config = parse_config(self.config_path)
+    def prepare(self) -> None:
+        self.config = Config()
 
         tracing.setup_tracing("dataapi", self.config.tracing)
 
@@ -45,23 +47,18 @@ class DataAPICommand(commands.Command):
 
         self.app = presentation.Server(actions, self.config.server, log)
 
-    def run(self):
+    def run(self) -> None:
         if self.app is None:
             raise RuntimeError("prepare() was not called")
         self.app.run()
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         if self.pg_storage:
             self.pg_storage.disconnect()
 
 
 class Config(config.ConfigSettings):
-    server: server.ServerConfig
-    storage: postgres.PgStorageConfig
+    server: server_config.ServerConfig = pydantic.Field(default_factory=server_config.ServerConfig)
+    storage: postgres.PgStorageConfig = pydantic.Field(default_factory=_default_storage)
     fieldapi: fieldapi_spec.FieldAPIConfig = pydantic.Field(default_factory=fieldapi_spec.FieldAPIConfig)
     tracing: TracingConfig = pydantic.Field(default_factory=TracingConfig)
-
-
-def parse_config(path: str) -> Config:
-    data = yaml.safe_load(Path(path).read_text())
-    return Config(**data)

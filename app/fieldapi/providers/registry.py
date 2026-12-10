@@ -30,7 +30,7 @@ class DatasetRegistry:
         cls,
         data_dir: pathlib.Path,
         datasets: list[fieldapi_config.DatasetConfig],
-    ) -> "DatasetRegistry":
+    ) -> DatasetRegistry:
         providers: dict[str, provider_interface.DatasetProvider] = {}
         metadata: dict[str, spec.DatasetInfo] = {}
 

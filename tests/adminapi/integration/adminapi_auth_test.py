@@ -46,8 +46,6 @@ def adminapi_auth_server(pg_storage: PostgresTestStorage) -> Generator[AdminAPIA
             "uv",
             "run",
             "adminapi",
-            "-c",
-            "configs/dev/adminapi.yaml",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

@@ -12,7 +12,7 @@ from astropy import units as u
 from app.catalogs import layer2
 from app.lib import astronomy, containers
 from app.specs import fieldapi as fieldapi_spec
-from app.tasks import layer2_common, logging
+from app.tasks import layer2_common
 
 EBV_CHUNK_SIZE = 10_000
 
@@ -224,7 +224,6 @@ class Layer2ImportObjectsTask(layer2_common.Layer2CatalogImportTask):
         logger: structlog.stdlib.BoundLogger,
         batch_size: int = 100000,
         dry_run: bool = False,
-        silent: bool = False,
         since: datetime.datetime | str | None = None,
         cleanup_orphans: bool = True,
     ) -> None:
@@ -232,7 +231,6 @@ class Layer2ImportObjectsTask(layer2_common.Layer2CatalogImportTask):
             logger,
             batch_size=batch_size,
             dry_run=dry_run,
-            silent=silent,
             since=since,
             cleanup_orphans=cleanup_orphans,
         )
@@ -289,11 +287,5 @@ class Layer2ImportObjectsTask(layer2_common.Layer2CatalogImportTask):
                 total_processed=objects_to_save,
             )
 
-        orphans_to_delete = self.finalize_catalog(layer2.Catalog.OBJECTS)
+        self.finalize_catalog(layer2.Catalog.OBJECTS)
         self.log.info("Layer 2 objects import completed", last_update=last_update_dt.ctime())
-
-        if not self.silent:
-            logging.print_table(
-                ("Description", "Count"),
-                layer2_common.import_summary_rows(objects_to_save, orphans_to_delete, dry_run=self.dry_run),
-            )

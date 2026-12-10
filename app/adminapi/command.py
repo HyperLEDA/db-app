@@ -1,18 +1,20 @@
-from pathlib import Path
 from typing import final
 
 import pydantic
 import pydantic_settings as settings
 import structlog
-import yaml
 
 from app.adminapi import clients, domain, presentation, repository
 from app.lib import audit, commands, config, tracing
 from app.lib.storage import enums, postgres
 from app.lib.tracing import TracingConfig
-from app.lib.web import server
+from app.lib.web.server import config as server_config
 
 log: structlog.stdlib.BoundLogger = structlog.get_logger()
+
+
+def _default_server() -> server_config.ServerConfig:
+    return server_config.ServerConfig(path_prefix="/admin/api")
 
 
 @final
@@ -21,13 +23,12 @@ class AdminAPICommand(commands.Command):
     Starts the API server for the admin interface of the database.
     """
 
-    def __init__(self, config_path: str):
-        self.config_path = config_path
+    def __init__(self) -> None:
         self.pg_storage: postgres.PgStorage | None = None
         self.app: presentation.Server | None = None
 
-    def prepare(self):
-        cfg = parse_config(self.config_path)
+    def prepare(self) -> None:
+        cfg = Config()
         postgres.apply(cfg.storage)
 
         tracing.setup_tracing("adminapi", cfg.tracing)
@@ -54,12 +55,12 @@ class AdminAPICommand(commands.Command):
             auth_enabled=cfg.auth_enabled,
         )
 
-    def run(self):
+    def run(self) -> None:
         if self.app is None:
             raise RuntimeError("prepare() was not called")
         self.app.run()
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         if self.pg_storage:
             self.pg_storage.disconnect()
 
@@ -69,6 +70,10 @@ class ClientsConfig(config.ConfigSettings):
 
     ads_token: str
 
+    @classmethod
+    def from_env(cls, **overrides: object) -> ClientsConfig:
+        return cls(**overrides)
+
 
 class PrefectConfig(config.ConfigSettings):
     model_config = settings.SettingsConfigDict(env_prefix="PREFECT_")
@@ -77,15 +82,9 @@ class PrefectConfig(config.ConfigSettings):
 
 
 class Config(config.ConfigSettings):
-    server: server.ServerConfig
-    storage: postgres.PgStorageConfig
-    clients: ClientsConfig
+    server: server_config.ServerConfig = pydantic.Field(default_factory=_default_server)
+    storage: postgres.PgStorageConfig = pydantic.Field(default_factory=postgres.PgStorageConfig.from_env)
+    clients: ClientsConfig = pydantic.Field(default_factory=ClientsConfig.from_env)
     prefect: PrefectConfig = pydantic.Field(default_factory=PrefectConfig)
     auth_enabled: bool = True
     tracing: TracingConfig = pydantic.Field(default_factory=TracingConfig)
-
-
-def parse_config(path: str) -> Config:
-    data = yaml.safe_load(Path(path).read_text())
-
-    return Config(**data)

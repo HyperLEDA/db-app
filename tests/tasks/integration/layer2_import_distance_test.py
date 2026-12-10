@@ -110,7 +110,7 @@ def test_import_distance_saves_direct_and_single_cf4pp_root(
     )
 
     fake = _FakeDistance()
-    task = layer2_import_distance.Layer2ImportDistanceTask(structlog.get_logger(), silent=True)
+    task = layer2_import_distance.Layer2ImportDistanceTask(structlog.get_logger())
     task.prepare(tasks.Config(storage=pg_storage.config))
     task.fieldapi_client = fake
     try:

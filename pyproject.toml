@@ -2,19 +2,18 @@
 name = "app"
 version = "0.1.0"
 readme = "README.md"
-requires-python = "~=3.13.0"
+requires-python = "~=3.14.0"
 dependencies = [
     "astropy~=8.0.0",
     "click>=8.4,<8.6",
-    "pandas>=3.0,<3.2",
     "psycopg[binary,pool]~=3.3.4",
     "pydantic>=2.13,<2.15",
     "pydantic-settings>=2.15,<2.17",
     "structlog~=26.1.0",
-    "opentelemetry-api~=1.44.0",
-    "opentelemetry-sdk~=1.44.0",
-    "opentelemetry-instrumentation-psycopg~=0.65b0",
-    "opentelemetry-exporter-otlp~=1.44.0",
+    "opentelemetry-api~=1.46.0",
+    "opentelemetry-sdk~=1.46.0",
+    "opentelemetry-instrumentation-psycopg~=0.67b0",
+    "opentelemetry-exporter-otlp-proto-http~=1.46.0",
     "psycopg2-binary~=2.9.10",
     "yandex-pgmigrate~=1.0.13",
 ]
@@ -25,26 +24,23 @@ adminapi = [
     "starlette>=1.6,<1.11",
     "uvicorn>=0.52.2,<0.56.0",
     "slowapi~=0.1.9",
-    "pyyaml~=6.0.2",
-    "opentelemetry-instrumentation-fastapi~=0.65b0",
+    "opentelemetry-instrumentation-fastapi~=0.67b0",
     "astroquery~=0.4.10",
-    "regex>=2026.7,<2026.13",
+    "pandas>=3.0,<3.2",
 ]
 dataapi = [
     "fastapi>=0.141,<0.166",
     "starlette>=1.6,<1.11",
     "uvicorn>=0.52.2,<0.56.0",
     "slowapi~=0.1.9",
-    "pyyaml~=6.0.2",
-    "opentelemetry-instrumentation-fastapi~=0.65b0",
+    "opentelemetry-instrumentation-fastapi~=0.67b0",
 ]
 fieldapi = [
     "fastapi>=0.141,<0.166",
     "starlette>=1.6,<1.11",
     "uvicorn>=0.52.2,<0.56.0",
     "slowapi~=0.1.9",
-    "pyyaml~=6.0.2",
-    "opentelemetry-instrumentation-fastapi~=0.65b0",
+    "opentelemetry-instrumentation-fastapi~=0.67b0",
     "dustmaps~=1.0.14",
 ]
 tasks = [
@@ -80,8 +76,6 @@ dev = [
     "pytest>=9.1,<9.3",
     "pytest-xdist~=3.8.0",
     "basedpyright>=1.39,<1.41",
-    "types-pyyaml~=6.0.12.20260724",
-    "types-regex>=2026.7.19.20260720,<2026.11.31.0",
     "pandas-stubs>=3.0,<3.2",
     "httpx2>=2.10,<2.18",
     "httpx>=0.28,<0.30",
@@ -144,7 +138,7 @@ select = [
 ]
 
 [tool.basedpyright]
-pythonVersion = "3.13"
+pythonVersion = "3.14"
 typeCheckingMode = "off"
 venvPath = "."
 venv = ".venv"

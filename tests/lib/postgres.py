@@ -13,7 +13,7 @@ from tests.lib import web
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger()
 
-_test_storage: "PostgresTestStorage | None" = None
+_test_storage: PostgresTestStorage | None = None
 
 
 def exit_handler():
@@ -85,7 +85,7 @@ class PostgresTestStorage:
         )
 
     @staticmethod
-    def get(enum_registry: Sequence[tuple[type[enum.Enum], str]] = ()) -> "PostgresTestStorage":
+    def get(enum_registry: Sequence[tuple[type[enum.Enum], str]] = ()) -> PostgresTestStorage:
         """
         Obtains Postgres storage object that may be used for testing.
 

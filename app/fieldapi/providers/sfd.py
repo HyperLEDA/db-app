@@ -58,7 +58,7 @@ class SFDProvider(provider_interface.SampleProvider):
         if self._query is None:
             try:
                 self._query = dustmaps_sfd.SFDQuery(map_dir=str(map_dir))
-            except (OSError, TypeError, ValueError):
+            except OSError, TypeError, ValueError:
                 download_sfd_files(map_dir, files)
                 self._query = dustmaps_sfd.SFDQuery(map_dir=str(map_dir))
 

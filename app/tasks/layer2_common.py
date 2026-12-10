@@ -46,23 +46,6 @@ def exclude_compilations_with_primary(tbl: table.QTable) -> table.QTable:
     return work[~is_compilation | ~has_primary]
 
 
-def import_summary_rows(
-    objects_count: int,
-    orphans_count: int,
-    *,
-    dry_run: bool,
-) -> list[tuple[str, int]]:
-    if dry_run:
-        return [
-            ("Objects to be saved", objects_count),
-            ("Orphans to be deleted", orphans_count),
-        ]
-    return [
-        ("Objects saved", objects_count),
-        ("Orphans deleted", orphans_count),
-    ]
-
-
 class Layer2StorageTask(interface.Task, abc.ABC):
     def __init__(self, logger: structlog.stdlib.BoundLogger) -> None:
         self.log = logger
@@ -86,14 +69,12 @@ class Layer2CatalogImportTask(Layer2StorageTask, abc.ABC):
         logger: structlog.stdlib.BoundLogger,
         batch_size: int = 100000,
         dry_run: bool = False,
-        silent: bool = False,
         since: datetime.datetime | str | None = None,
         cleanup_orphans: bool = True,
     ) -> None:
         super().__init__(logger)
         self.batch_size = batch_size
         self.dry_run = dry_run
-        self.silent = silent
         self.since = interface.parse_since(since)
         self.cleanup_orphans = cleanup_orphans
         self.run_start: datetime.datetime | None = None

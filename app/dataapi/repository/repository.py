@@ -253,7 +253,7 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         raw_catalogs: list[layer2.Catalog],
         pgcs: list[int],
-    ) -> "_OneToOneMaps":
+    ) -> _OneToOneMaps:
         columns: list[str] = ["t.pgc"]
         join_parts: list[str] = []
 
@@ -396,7 +396,7 @@ class _OneToOneMaps:
         self.geometry = geometry
 
     @classmethod
-    def empty(cls) -> "_OneToOneMaps":
+    def empty(cls) -> _OneToOneMaps:
         return cls({}, {}, {}, {})
 
 

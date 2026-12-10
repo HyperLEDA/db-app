@@ -51,8 +51,6 @@ def dataapi_server(pg_storage: PostgresTestStorage) -> Generator[DataAPIServer]:
             "uv",
             "run",
             "dataapi",
-            "-c",
-            "configs/dev/dataapi.yaml",
         ],
         stdout=stdout_file,
         stderr=stderr_file,

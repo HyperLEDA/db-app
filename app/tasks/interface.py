@@ -20,12 +20,12 @@ class WorkerConfig(config.ConfigSettings):
     docker_container_prefix: str
 
     @classmethod
-    def from_env(cls) -> "WorkerConfig":
+    def from_env(cls) -> WorkerConfig:
         return cls()  # pyright: ignore[reportCallIssue] - values come from TASKS_* env vars
 
 
 class Config(config.ConfigSettings):
-    storage: postgres.PgStorageConfig = postgres.PgStorageConfig()
+    storage: postgres.PgStorageConfig = pydantic.Field(default_factory=postgres.PgStorageConfig.from_env)
     fieldapi: FieldAPIConfig = pydantic.Field(default_factory=FieldAPIConfig)
     tracing: TracingConfig = pydantic.Field(default_factory=TracingConfig)
 

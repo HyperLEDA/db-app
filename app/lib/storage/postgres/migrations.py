@@ -48,4 +48,4 @@ def _run(config: PgStorageConfig, base_dir: pathlib.Path) -> None:
 
 @click.command(short_help="Apply database migrations")
 def main() -> None:
-    apply(PgStorageConfig())
+    apply(PgStorageConfig.from_env())

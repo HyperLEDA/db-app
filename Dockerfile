@@ -1,4 +1,4 @@
-FROM python:3.13-slim AS runtime-base
+FROM python:3.14-slim AS runtime-base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*

@@ -375,7 +375,6 @@ def test_run_passes_params_to_catalog_tasks() -> None:
             logger=task.log,
             batch_size=10,
             dry_run=True,
-            silent=False,
             since=since,
             cleanup_orphans=False,
         )

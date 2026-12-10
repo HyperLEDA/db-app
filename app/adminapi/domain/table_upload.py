@@ -1,11 +1,11 @@
 import hashlib
+import re
 import uuid
 from collections.abc import Iterable
 
 import astropy.io.votable.ucd as ucd
 import numpy as np
 import pandas
-import regex
 import structlog
 from astropy import units
 from astropy import units as u
@@ -453,7 +453,7 @@ def _compute_internal_ids(table_name: str, data_df: pandas.DataFrame) -> list[st
 
 
 def ensure_source_id(repo: repository.Repository, ads_client: ads.ADSClass, code: str) -> int:
-    if not regex.match(BIBCODE_REGEX, code):
+    if not re.match(BIBCODE_REGEX, code):
         try:
             entry_id = repo.get_source_entry(code).id
         except RuntimeError as e:

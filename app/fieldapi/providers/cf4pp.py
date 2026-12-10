@@ -130,7 +130,7 @@ class CF4PPProvider(provider_interface.DistanceProvider):
             download_grid(url, dest)
         try:
             self._velocity = load_velocity(dest)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             download_grid(url, dest)
             self._velocity = load_velocity(dest)
 

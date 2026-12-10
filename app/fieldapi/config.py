@@ -2,7 +2,9 @@ import pathlib
 from typing import Literal
 
 import pydantic
+import pydantic_settings as settings
 
+from app.lib import config
 from app.specs import fieldapi as spec
 
 
@@ -45,12 +47,53 @@ class DatasetConfig(pydantic.BaseModel):
         )
 
 
-class DatasetsConfig(pydantic.BaseModel):
-    data_dir: pathlib.Path
-    enabled: list[DatasetConfig]
+DEFAULT_DATASETS: list[DatasetConfig] = [
+    DatasetConfig(
+        id="sfd",
+        provider="sfd",
+        name="SFD",
+        version="1998",
+        dimensions=2,
+        quantity="ebv",
+        unit="mag",
+        description="Galactic dust reddening map",
+        bibcode="1998ApJ...500..525S",
+        storage=DatasetStorageConfig(
+            dir="sfd",
+            files=[
+                "SFD_dust_4096_ngp.fits",
+                "SFD_dust_4096_sgp.fits",
+            ],
+        ),
+    ),
+    DatasetConfig(
+        id="cf4pp",
+        provider="cf4pp",
+        name="CF4++",
+        version="2026",
+        dimensions=3,
+        quantity="peculiar_velocity",
+        unit="km/s",
+        description="CF4++ HMC peculiar velocity field reconstruction (r < 160 Mpc/h)",
+        bibcode="2025A&A...701A.187C",
+        storage=DatasetStorageConfig(
+            dir="cf4pp",
+            base_url="https://projets.ip2i.in2p3.fr/cosmicflows",
+            files=["new_CF4pp_mean_std_grids.npz"],
+        ),
+        solver=DistanceSolverConfig(),
+    ),
+]
+
+
+class DatasetsConfig(config.ConfigSettings):
+    model_config = settings.SettingsConfigDict(env_prefix="FIELDAPI_")
+
+    data_dir: pathlib.Path = pathlib.Path("downloads/fieldapi")
+    enabled: list[DatasetConfig] = pydantic.Field(default_factory=lambda: list(DEFAULT_DATASETS))
 
     @pydantic.model_validator(mode="after")
-    def validate_unique_dataset_ids(self) -> "DatasetsConfig":
+    def validate_unique_dataset_ids(self) -> DatasetsConfig:
         ids = [dataset.id for dataset in self.enabled]
         duplicates = {dataset_id for dataset_id in ids if ids.count(dataset_id) > 1}
         if duplicates:
