@@ -1,12 +1,11 @@
 import numpy as np
 from astropy import units as u
 
-DEFAULT_R_V = "3.1"
 _C = 0.04
 
 # (photsys, filter, lambda_eff_angstrom, {r_v: a_ebv})
 # Source: Schlafly & Finkbeiner 2011, Table 6 (Fitzpatrick 1999 R_V grid).
-F99_REDDENING_COEFFICIENTS: tuple[tuple[str, str, float, dict[str, float]], ...] = (
+_F99_REDDENING_COEFFICIENTS_BY_R_V: tuple[tuple[str, str, float, dict[str, float]], ...] = (
     ("ACS_WFC", "F435W", 4348.3, {"2.1": 4.33, "3.1": 3.61, "4.1": 3.278, "5.1": 3.087}),
     ("ACS_WFC", "F475W", 4760.3, {"2.1": 3.787, "3.1": 3.268, "4.1": 3.028, "5.1": 2.89}),
     ("ACS_WFC", "F555W", 5361.3, {"2.1": 3.031, "3.1": 2.792, "4.1": 2.682, "5.1": 2.618}),
@@ -95,6 +94,12 @@ F99_REDDENING_COEFFICIENTS: tuple[tuple[str, str, float, dict[str, float]], ...]
     ("WFPC3_IR", "F125W", 12335.5, {"2.1": 0.778, "3.1": 0.726, "4.1": 0.701, "5.1": 0.687}),
     ("WFPC3_IR", "F140W", 13692.3, {"2.1": 0.672, "3.1": 0.613, "4.1": 0.586, "5.1": 0.57}),
     ("WFPC3_IR", "F160W", 15258.3, {"2.1": 0.57, "3.1": 0.512, "4.1": 0.485, "5.1": 0.469}),
+)
+
+
+F99_REDDENING_COEFFICIENTS: tuple[tuple[str, str, float, float], ...] = tuple(
+    (photsys, filt, lambda_eff, values["3.1"])
+    for photsys, filt, lambda_eff, values in _F99_REDDENING_COEFFICIENTS_BY_R_V
 )
 
 

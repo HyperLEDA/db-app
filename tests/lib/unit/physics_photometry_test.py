@@ -13,11 +13,11 @@ def _value(quantity: u.Quantity) -> float:
     return float(np.asarray(quantity.to_value(u.Unit("mag")), dtype=float)[0])
 
 
-def _a_ebv(photsys: str, filt: str, r_v: str = phys.DEFAULT_R_V) -> float:
-    for system, name, _lambda_eff, values in phys.F99_REDDENING_COEFFICIENTS:
+def _a_ebv(photsys: str, filt: str) -> float:
+    for system, name, _lambda_eff, a_ebv in phys.F99_REDDENING_COEFFICIENTS:
         if system == photsys and name == filt:
-            return values[r_v]
-    raise KeyError(f"missing F99 coefficient for {photsys}/{filt} at R_V={r_v}")
+            return a_ebv
+    raise KeyError(f"missing F99 coefficient for {photsys}/{filt}")
 
 
 # HyperLEDA homogenized (t, logr25, ai) from object pages such as
@@ -91,9 +91,9 @@ def test_f99_coefficients_match_sf11_table6(
         None,
     )
     assert match is not None, f"{photsys}/{filt}"
-    got_lambda, got_values = match[2], match[3]
+    got_lambda, got_a_ebv = match[2], match[3]
     assert got_lambda == pytest.approx(lambda_eff)
-    assert got_values[phys.DEFAULT_R_V] == pytest.approx(a_ebv)
+    assert got_a_ebv == pytest.approx(a_ebv)
 
 
 # NGC 891: SFD E(B-V) from HyperLEDA fieldapi at (ra, dec) = (35.6392, 42.3492);

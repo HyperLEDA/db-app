@@ -25,7 +25,7 @@ _BULK_WORK_MEM = "128MB"
 _BULK_PARALLEL_WORKERS = 3
 _DATATYPE_DTYPE = f"U{max(len(member.value) for member in enums.DataType)}"
 _A_EBV_BY_BAND: dict[tuple[str, str], float] = {
-    (photsys, filt): values[phys.DEFAULT_R_V] for photsys, filt, _lambda_eff, values in phys.F99_REDDENING_COEFFICIENTS
+    (photsys, filt): a_ebv for photsys, filt, _lambda_eff, a_ebv in phys.F99_REDDENING_COEFFICIENTS
 }
 
 

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import final
 
+from astropy import units as u
+
 from app.dataapi import repository
 from app.lib.physics import photometry as phys
 from app.specs import dataapi as spec
@@ -20,12 +22,12 @@ class _FilterCoefficient:
     a_ebv: float
 
 
-def _coefficients_for_system(photsys: str, r_v: str) -> list[_FilterCoefficient]:
+def _coefficients_for_system(photsys: str) -> list[_FilterCoefficient]:
     return sorted(
         [
-            _FilterCoefficient(filter=filt, lambda_eff=lambda_eff, a_ebv=values[r_v])
-            for system, filt, lambda_eff, values in phys.F99_REDDENING_COEFFICIENTS
-            if system == photsys and r_v in values
+            _FilterCoefficient(filter=filt, lambda_eff=lambda_eff, a_ebv=a_ebv)
+            for system, filt, lambda_eff, a_ebv in phys.F99_REDDENING_COEFFICIENTS
+            if system == photsys
         ],
         key=lambda item: item.lambda_eff,
     )
@@ -37,14 +39,9 @@ class Reddening:
         self,
         repo: repository.Repository,
         fieldapi_client: fieldapi_spec.FieldAPIClient,
-        r_v: str = phys.DEFAULT_R_V,
     ) -> None:
         self._repo = repo
         self._fieldapi_client = fieldapi_client
-        self._r_v = r_v
-
-    def a_ebv_by_filter(self, photsys: str) -> dict[str, float]:
-        return {coefficient.filter: coefficient.a_ebv for coefficient in _coefficients_for_system(photsys, self._r_v)}
 
     def calculate(self, queries: list[ReddeningQuery]) -> list[spec.ReddeningAtPosition]:
         if not queries:
@@ -67,12 +64,16 @@ class Reddening:
         photsys_coefficients: dict[str, list[_FilterCoefficient]] = {}
         for query in queries:
             if query.photsys not in photsys_coefficients:
-                photsys_coefficients[query.photsys] = _coefficients_for_system(query.photsys, self._r_v)
+                photsys_coefficients[query.photsys] = _coefficients_for_system(query.photsys)
 
         results: list[spec.ReddeningAtPosition] = []
         for query, coord_index in zip(queries, query_coord_indices, strict=True):
             ebv = ebv_values[coord_index]
             coefficients = photsys_coefficients[query.photsys]
+            extinctions = phys.galactic_extinction(
+                u.Quantity(ebv, u.Unit("mag")),
+                u.Quantity([coefficient.a_ebv for coefficient in coefficients], u.dimensionless_unscaled),
+            ).to_value(u.Unit("mag"))
             results.append(
                 spec.ReddeningAtPosition(
                     ebv=ebv,
@@ -80,18 +81,16 @@ class Reddening:
                         spec.ReddeningFilterValue(
                             filter=coefficient.filter,
                             wavelength=coefficient.lambda_eff,
-                            a=coefficient.a_ebv * ebv,
+                            a=float(extinction),
                         )
-                        for coefficient in coefficients
+                        for coefficient, extinction in zip(coefficients, extinctions, strict=True)
                     ],
                 )
             )
         return results
 
     def list_references(self) -> spec.ListReddeningReferencesResponse:
-        system_ids = sorted(
-            {photsys for photsys, _filt, _lambda_eff, values in phys.F99_REDDENING_COEFFICIENTS if self._r_v in values}
-        )
+        system_ids = sorted({photsys for photsys, _filt, _lambda_eff, _a_ebv in phys.F99_REDDENING_COEFFICIENTS})
         systems = self._repo.list_photometric_systems(system_ids)
         return spec.ListReddeningReferencesResponse(
             systems=[
