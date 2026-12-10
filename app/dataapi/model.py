@@ -92,16 +92,11 @@ class PhotometryTotalCatalog:
 
 
 @dataclass
-class DistanceMeasurement:
+class DistanceCatalog:
     method: str
     indicator: str
     d: float
     e_d: float
-
-
-@dataclass
-class DistanceCatalog:
-    measurements: list[DistanceMeasurement]
 
 
 @dataclass
@@ -129,7 +124,6 @@ __all__ = [
     "AdditionalDesignationsCatalog",
     "Catalogs",
     "DistanceCatalog",
-    "DistanceMeasurement",
     "GeometryCatalog",
     "Layer2Object",
     "MorphologyCatalog",

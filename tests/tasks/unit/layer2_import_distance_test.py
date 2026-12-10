@@ -3,7 +3,13 @@ import pytest
 from astropy import table
 from astropy import units as u
 
-from app.tasks.layer2_import_distance import DEFAULT_E_MODULUS, aggregate_direct_distances
+from app.tasks.layer2_import_distance import (
+    CF4PP_METHOD,
+    DEFAULT_E_MODULUS,
+    TRGB_METHOD,
+    aggregate_direct_distances,
+    select_preferred_distances,
+)
 
 _MAG = u.Unit("mag")
 _MPC = u.Unit("Mpc")
@@ -110,3 +116,22 @@ def test_aggregate_ignores_cf4pp_method_rows() -> None:
         )
     )
     assert len(aggregated) == 0
+
+
+def test_select_preferred_prefers_trgb_over_other_methods() -> None:
+    preferred = select_preferred_distances(
+        table.QTable(
+            {
+                "pgc": np.asarray([1, 1, 2, 2], dtype=np.int64),
+                "method": np.asarray([CF4PP_METHOD, TRGB_METHOD, "TF", CF4PP_METHOD], dtype=str),
+                "d": u.Quantity([12.0, 10.0, 8.0, 9.0], _MPC),
+                "e_d": u.Quantity([1.5, 0.4, 0.5, 1.0], _MPC),
+            }
+        )
+    )
+    by_pgc = {int(row["pgc"]): row for row in preferred}
+    assert set(by_pgc) == {1, 2}
+    assert str(by_pgc[1]["method"]) == TRGB_METHOD
+    assert _mpc(by_pgc[1]["d"]) == pytest.approx(10.0)
+    assert str(by_pgc[2]["method"]) == "TF"
+    assert _mpc(by_pgc[2]["d"]) == pytest.approx(8.0)

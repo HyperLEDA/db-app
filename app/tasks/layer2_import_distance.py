@@ -15,6 +15,7 @@ from app.tasks import layer2_common, logging
 
 DEFAULT_E_MODULUS = u.Quantity(0.4, u.Unit("mag"))
 CF4PP_METHOD = "CF4++"
+TRGB_METHOD = "TRGB"
 _CF4PP_BATCH = 10_000
 _EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 _MPC = u.Unit("Mpc")
@@ -148,12 +149,28 @@ def compute_cf4pp_distances(
     )
 
 
+def select_preferred_distances(tbl: table.QTable) -> table.QTable:
+    if len(tbl) <= 1:
+        return tbl
+
+    methods = np.asarray(tbl["method"], dtype=str)
+    pgcs = np.asarray(tbl["pgc"], dtype=np.int64)
+    rank = np.where(methods == TRGB_METHOD, 0, np.where(methods == CF4PP_METHOD, 2, 1))
+    order = np.lexsort((methods, rank, pgcs))
+    sorted_tbl = tbl[order]
+    sorted_pgcs = np.asarray(sorted_tbl["pgc"], dtype=np.int64)
+    _, first_idx = np.unique(sorted_pgcs, return_index=True)
+    return sorted_tbl[np.sort(first_idx)]
+
+
 def _combine(direct: table.QTable, cf4pp: table.QTable) -> table.QTable:
     if len(direct) == 0:
-        return cf4pp
-    if len(cf4pp) == 0:
-        return direct
-    return table.vstack([direct, cf4pp])
+        combined = cf4pp
+    elif len(cf4pp) == 0:
+        combined = direct
+    else:
+        combined = table.vstack([direct, cf4pp])
+    return select_preferred_distances(combined)
 
 
 @final
