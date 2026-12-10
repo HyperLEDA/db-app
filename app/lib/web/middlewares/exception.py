@@ -29,11 +29,11 @@ class ExceptionMiddleware(middlewares.BaseHTTPMiddleware):
         except errors.APIError as e:
             exc = e
             traceback.print_tb(e.__traceback__)
-        except Exception as e:
-            exc = errors.InternalError(str(e))
-            traceback.print_tb(e.__traceback__)
-
-        data = {"type": type(exc).__name__, "error": str(exc)}
-        self.logger.exception("Got exception", **data)
+            data = {"type": type(exc).__name__, "error": str(exc)}
+            self.logger.exception("Got exception", **data)
+        except Exception:
+            traceback.print_exc()
+            self.logger.exception("Got unexpected exception")
+            exc = errors.InternalError("internal server error")
 
         return fastapi.responses.JSONResponse(exc.dict(), status_code=exc.status())
