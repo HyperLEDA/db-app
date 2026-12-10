@@ -60,7 +60,7 @@ def test_bottinelli_ai_invalid_inputs_are_nan() -> None:
 
 
 # Schlafly & Finkbeiner 2011, Table 6 (2011ApJ...737..103S), R_V=3.1 F99 law.
-# ASCII supplement: https://iopscience.iop.org/0004-637X/737/2/103/suppdata/apj398709t6_ascii.txt
+# ASCII supplement: https://iopscience.iop.org/0004-637X/737/2/103/suppdata/apj398709t6_ascii.txt?doi=10.1088/0004-637X/737/2/103
 @pytest.mark.parametrize(
     ("photsys", "filt", "lambda_eff", "a_ebv"),
     [
