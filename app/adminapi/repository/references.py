@@ -11,6 +11,13 @@ from psycopg import rows, sql
 from app.lib.storage import postgres
 from app.lib.storage.postgres.postgres_storage import PgStorage
 
+_LIST_REFERENCE_TABLES_QUERY = """
+SELECT schema_name, table_name
+FROM meta.table_info
+WHERE param->>'type' = 'reference'
+ORDER BY schema_name, table_name
+"""
+
 _REFERENCE_TABLE_METADATA_QUERY = """
 WITH t AS (
   SELECT %s::text AS schema_name, %s::text AS table_name
@@ -24,6 +31,7 @@ SELECT
   (pk.column_name IS NOT NULL) AS is_primary_key,
   pk.ordinal_position AS primary_key_position,
   ti.param->>'description' AS table_description,
+  ti.param->>'type' AS table_type,
   ci.param->>'description' AS description,
   fk.foreign_table_schema,
   fk.foreign_table_name,
@@ -123,6 +131,7 @@ class ReferenceTableInfo:
     schema: str
     name: str
     description: str | None
+    table_type: str | None
     columns: dict[str, ReferenceColumnInfo]
     primary_key_columns: list[str]
 
@@ -155,9 +164,28 @@ def get_enum_metadata(storage: PgStorage, schema: str, type_name: str) -> tuple[
 def get_reference_table_metadata(storage: PgStorage, schema: str, table: str) -> ReferenceTableInfo:
     rows_result: list[dict[str, Any]] = storage.query(_REFERENCE_TABLE_METADATA_QUERY, params=[schema, table])
     if not rows_result:
-        return ReferenceTableInfo(schema=schema, name=table, description=None, columns={}, primary_key_columns=[])
+        return ReferenceTableInfo(
+            schema=schema,
+            name=table,
+            description=None,
+            table_type=None,
+            columns={},
+            primary_key_columns=[],
+        )
 
     table_description = rows_result[0].get("table_description")
+    raw_table_type = rows_result[0].get("table_type")
+    table_type = raw_table_type if isinstance(raw_table_type, str) else None
+    if table_type != "reference":
+        return ReferenceTableInfo(
+            schema=schema,
+            name=table,
+            description=table_description,
+            table_type=table_type,
+            columns={},
+            primary_key_columns=[],
+        )
+
     columns: dict[str, ReferenceColumnInfo] = {}
     primary_key_columns: list[tuple[int, str]] = []
     enum_cache: dict[tuple[str, str], tuple[list[str], dict[str, str]]] = {}
@@ -204,6 +232,7 @@ def get_reference_table_metadata(storage: PgStorage, schema: str, table: str) ->
         schema=schema,
         name=table,
         description=table_description,
+        table_type=table_type,
         columns=columns,
         primary_key_columns=[name for _, name in primary_key_columns],
     )
@@ -235,6 +264,10 @@ class ReferencesRepository(postgres.TransactionalPGRepository):
 
     def get_table_metadata(self, schema: str, table: str) -> ReferenceTableInfo:
         return get_reference_table_metadata(self._storage, schema, table)
+
+    def list_reference_tables(self) -> list[tuple[str, str]]:
+        rows_result = self._storage.query(_LIST_REFERENCE_TABLES_QUERY)
+        return [(str(row["schema_name"]), str(row["table_name"])) for row in rows_result]
 
     def count_rows(self, schema: str, table: str, query: str, column_names: Sequence[str]) -> int:
         table_ref = sql.Identifier(schema, table)
