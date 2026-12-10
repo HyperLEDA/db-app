@@ -107,7 +107,7 @@ class WebServer:
             docs_url=f"{cfg.path_prefix}/docs",
             openapi_url=f"{cfg.path_prefix}/openapi.json",
             redoc_url=f"{cfg.path_prefix}/redoc",
-            title="HyperLEDA API",
+            title="LEDA API",
             swagger_ui_parameters={
                 "tryItOutEnabled": True,
                 "displayRequestDuration": True,

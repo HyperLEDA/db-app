@@ -20,7 +20,7 @@ def _a_ebv(photsys: str, filt: str) -> float:
     raise KeyError(f"missing F99 coefficient for {photsys}/{filt}")
 
 
-# HyperLEDA homogenized (t, logr25, ai) from object pages such as
+# LEDA homogenized (t, logr25, ai) from object pages such as
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891 (legacy host currently down;
 # values from cached excerpts). Axis ratio R = 10**logr25.
 @pytest.mark.parametrize(
@@ -36,7 +36,7 @@ def _a_ebv(photsys: str, filt: str) -> float:
         ("NGC 4563", -5.0, 0.15, 0.00),
     ],
 )
-def test_bottinelli_ai_matches_hyperleda(name: str, t: float, logr25: float, ai: float) -> None:
+def test_bottinelli_ai_matches_leda(name: str, t: float, logr25: float, ai: float) -> None:
     ratio = 10.0**logr25
     got = phys.bottinelli_ai(
         np.asarray([t], dtype=float),
@@ -96,7 +96,7 @@ def test_f99_coefficients_match_sf11_table6(
     assert got_a_ebv == pytest.approx(a_ebv)
 
 
-# NGC 891: SFD E(B-V) from HyperLEDA fieldapi at (ra, dec) = (35.6392, 42.3492);
+# NGC 891: SFD E(B-V) from LEDA fieldapi at (ra, dec) = (35.6392, 42.3492);
 # expected A_λ from NED SF11 Galactic extinction table for NGC 891
 # (https://ned.ipac.caltech.edu/, SF11 recalibration of SFD98).
 # Coefficient looked up from F99_REDDENING_COEFFICIENTS (SF11 Table 6).
@@ -126,7 +126,7 @@ def test_galactic_extinction_matches_ned_sf11(photsys: str, filt: str, a_ned: fl
     assert _value(got) == pytest.approx(a_ned, abs=0.001), f"NGC 891 {photsys}/{filt}"
 
 
-# SFD E(B-V) and A_λ from HyperLEDA fieldapi reddening (high-precision check).
+# SFD E(B-V) and A_λ from LEDA fieldapi reddening (high-precision check).
 @pytest.mark.parametrize(
     ("name", "ebv", "photsys", "filt", "a_lambda"),
     [
@@ -150,9 +150,9 @@ def test_galactic_extinction_matches_sfd_f99(
     assert _value(got) == pytest.approx(a_lambda, rel=1e-9), name
 
 
-# HyperLEDA Bottinelli A_i,B (object pages / homogenized catalog) scaled with
+# LEDA Bottinelli A_i,B (object pages / homogenized catalog) scaled with
 # SF11 Table 6 A_λ/E(B-V) relative to Landolt B = 3.626.
-# Expected A_i,λ values are the published HyperLEDA ai times the SF11 ratio.
+# Expected A_i,λ values are the published LEDA ai times the SF11 ratio.
 @pytest.mark.parametrize(
     ("name", "ai_b", "photsys", "filt", "expected"),
     [
@@ -177,7 +177,7 @@ def test_internal_extinction_in_band(
     assert _value(got) == pytest.approx(expected, rel=1e-9), name
 
 
-# Full correction using HyperLEDA bt, ag, t, logr25 → btc (B band, A/E(B-V)=3.626).
+# Full correction using LEDA bt, ag, t, logr25 → btc (B band, A/E(B-V)=3.626).
 @pytest.mark.parametrize(
     ("name", "bt", "ag", "t", "logr25", "btc"),
     [
@@ -185,7 +185,7 @@ def test_internal_extinction_in_band(
         ("NGC 891", 10.84, 0.28, 3.1, 0.63, 9.70),
     ],
 )
-def test_correct_photometry_matches_hyperleda_btc(
+def test_correct_photometry_matches_leda_btc(
     name: str,
     bt: float,
     ag: float,

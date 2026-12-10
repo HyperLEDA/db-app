@@ -17,7 +17,7 @@ def _z(quantity: u.Quantity) -> float:
     return float(np.asarray(quantity.to_value(u.dimensionless_unscaled), dtype=float).reshape(-1)[0])
 
 
-# HyperLEDA Karachentsev & Makarov (1996) Local Group apex used for published vlg.
+# LEDA Karachentsev & Makarov (1996) Local Group apex used for published vlg.
 _HL_LG = phys.Apex(
     lon=93.0 * u.Unit("deg"),
     e_lon=0.0 * u.Unit("deg"),
@@ -27,7 +27,7 @@ _HL_LG = phys.Apex(
     e_vel=0.0 * u.Unit("km/s"),
 )
 
-# HyperLEDA Planck-2015 CMB apex used for published v3k.
+# LEDA Planck-2015 CMB apex used for published v3k.
 _HL_CMB = phys.Apex(
     lon=263.914 * u.Unit("deg"),
     e_lon=0.0 * u.Unit("deg"),
@@ -38,7 +38,7 @@ _HL_CMB = phys.Apex(
 )
 
 
-# HyperLEDA object pages (galactic l2/b2, heliocentric v, vlg, v3k), e.g.
+# LEDA object pages (galactic l2/b2, heliocentric v, vlg, v3k), e.g.
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891
 @pytest.mark.parametrize(
     ("name", "glon", "glat", "v", "vlg"),
@@ -51,7 +51,7 @@ _HL_CMB = phys.Apex(
         ("NGC 2538", 218.96647, 19.41967, 4069.0, 3887.0),
     ],
 )
-def test_velocity_wrt_apex_matches_hyperleda_vlg(
+def test_velocity_wrt_apex_matches_leda_vlg(
     name: str,
     glon: float,
     glat: float,
@@ -79,7 +79,7 @@ def test_velocity_wrt_apex_matches_hyperleda_vlg(
         ("NGC 2538", 218.96647, 19.41967, 4069.0, 4326.0),
     ],
 )
-def test_velocity_wrt_apex_matches_hyperleda_v3k(
+def test_velocity_wrt_apex_matches_leda_v3k(
     name: str,
     glon: float,
     glat: float,
@@ -103,7 +103,7 @@ def test_velocity_wrt_apex_matches_hyperleda_v3k(
         ("NGC 4559", 198.41845, 86.47031, 814.0, 1096.0),
     ],
 )
-def test_pipeline_cmb_apex_matches_hyperleda_v3k(
+def test_pipeline_cmb_apex_matches_leda_v3k(
     name: str,
     glon: float,
     glat: float,

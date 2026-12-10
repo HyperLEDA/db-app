@@ -19,7 +19,7 @@ def _pa(quantity: u.Quantity) -> float:
     return float(np.asarray(quantity.to_value(_DEG), dtype=float).reshape(-1)[0])
 
 
-# HyperLEDA layer2.geometry pa25 for well-known galaxies (single measurement → mean = PA).
+# LEDA layer2.geometry pa25 for well-known galaxies (single measurement → mean = PA).
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891
 @pytest.mark.parametrize(
     ("name", "pa25"),
@@ -29,7 +29,7 @@ def _pa(quantity: u.Quantity) -> float:
         ("NGC 253", 52.48),
     ],
 )
-def test_circular_mean_pa_identity_on_hyperleda_pa25(name: str, pa25: float) -> None:
+def test_circular_mean_pa_identity_on_leda_pa25(name: str, pa25: float) -> None:
     pa = _deg(pa25)
     mean = phys.circular_mean_pa(pa, e_pa=_equal_errors(pa))
     assert mean.unit.is_equivalent(_DEG)

@@ -49,7 +49,7 @@ def correct_photometry(
     Invalid morphology or geometry inputs propagate as NaN via
     :func:`~app.lib.physics.photometry.internal_extinction.bottinelli_ai`.
 
-    Matches the HyperLEDA ``btc`` definition when the K-correction is negligible
+    Matches the LEDA ``btc`` definition when the K-correction is negligible
     (Paturel et al. 1997; Bottinelli et al. 1995).
 
     Note: this does not include K-correction.
