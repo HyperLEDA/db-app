@@ -323,7 +323,7 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
                 u.Quantity([15.0], u.Unit("mag")),
                 u.Quantity([0.1], u.Unit("mag")),
                 u.Quantity([a_ebv], u.dimensionless_unscaled),
-                u.Quantity([5.0], u.dimensionless_unscaled),
+                np.asarray([5.0], dtype=float),
                 u.Quantity([20.0], u.Unit("arcsec")),
                 u.Quantity([10.0], u.Unit("arcsec")),
             ).to_value(u.Unit("mag")),

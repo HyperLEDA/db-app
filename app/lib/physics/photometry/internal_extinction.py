@@ -1,12 +1,10 @@
 import numpy as np
 from astropy import units as u
 
-LANDOLT_B_A_EBV = 3.626
 DEFAULT_R_V = "3.1"
 _C = 0.04
 
 __all__ = [
-    "LANDOLT_B_A_EBV",
     "DEFAULT_R_V",
     "F99_REDDENING_COEFFICIENTS",
     "bottinelli_ai",
@@ -109,7 +107,7 @@ F99_REDDENING_COEFFICIENTS: tuple[tuple[str, str, float, dict[str, float]], ...]
 
 @u.quantity_input(a25="arcsec", b25="arcsec")
 def bottinelli_ai(
-    t: u.Quantity,
+    t: np.ndarray,
     a25: u.Quantity,
     b25: u.Quantity,
 ) -> u.Quantity:
@@ -132,28 +130,18 @@ def bottinelli_ai(
 
     See also: https://ui.adsabs.harvard.edu/abs/1995A%26A...296...64B
     """
-    t_val = np.asarray(t.to_value(u.dimensionless_unscaled), dtype=float)
-    a_val = np.asarray(a25.to_value(u.Unit("arcsec")), dtype=float)
-    b_val = np.asarray(b25.to_value(u.Unit("arcsec")), dtype=float)
-    t_val, a_val, b_val = np.broadcast_arrays(t_val, a_val, b_val)
-
-    out = np.full(t_val.shape, np.nan, dtype=float)
-    valid = np.isfinite(t_val) & np.isfinite(a_val) & np.isfinite(b_val) & (a_val > 0.0) & (b_val > 0.0)
-    early = valid & (t_val < -5.0)
-    out[early] = 0.0
-
-    compute = valid & ~early
-    if np.any(compute):
-        tt = t_val[compute]
-        ak1 = np.minimum(1.0, 0.754 * 10.0 ** (-0.2 * tt))
-        ak2 = np.where(tt < 0.0, 0.12 - 0.007 * tt, 0.094)
-        ratio = a_val[compute] / b_val[compute]
+    mag = u.Unit("mag")
+    with np.errstate(invalid="ignore", divide="ignore"):
+        ratio = a25 / b25
+        ak1 = np.minimum(1.0, 0.754 * 10.0 ** (-0.2 * t))
+        ak2 = np.where(t < 0.0, 0.12 - 0.007 * t, 0.094)
         exponent = 2.0 * _C * ((1.0 / (5.0 * ak2)) + 1.0) - 1.0
         argument = ak1 + (1.0 - ak1) * ratio**exponent
-        ai = np.where(argument <= 0.0, 0.0, np.maximum(0.0, -2.5 * np.log10(argument)))
-        out[compute] = ai
+        ai = np.where(argument <= 0.0, 0.0, np.maximum(0.0, -2.5 * np.log10(argument))) * mag
 
-    return u.Quantity(out, u.Unit("mag"), copy=False)
+    valid = np.isfinite(t) & np.isfinite(a25) & np.isfinite(b25) & (a25 > 0) & (b25 > 0)
+    early = valid & (t < -5.0)
+    return np.where(early, 0.0 * mag, np.where(valid, ai, np.nan * mag))
 
 
 @u.quantity_input(ai_b="mag")
@@ -166,6 +154,4 @@ def internal_extinction_in_band(ai_b: u.Quantity, a_ebv: u.Quantity) -> u.Quanti
 
     with :math:`A_B/E(B-V) = 3.626` (Landolt B, Fitzpatrick 1999, :math:`R_V=3.1`).
     """
-    ai_val = np.asarray(ai_b.to_value(u.Unit("mag")), dtype=float)
-    coeff = np.asarray(a_ebv.to_value(u.dimensionless_unscaled), dtype=float)
-    return u.Quantity(ai_val * coeff / LANDOLT_B_A_EBV, u.Unit("mag"), copy=False)
+    return ai_b * a_ebv.to(u.dimensionless_unscaled) / 3.626

@@ -705,7 +705,6 @@ class Repository(postgres.TransactionalPGRepository):
         ebv_unit = u.Unit(object_units["ebv"])
         a25_unit = u.Unit(geometry_units["a25"])
         b25_unit = u.Unit(geometry_units["b25"])
-        dimensionless = u.dimensionless_unscaled
 
         bulk = len(probed_pgcs) > BULK_NEW_RECORDS_PGC_THRESHOLD
         if bulk:
@@ -737,7 +736,7 @@ class Repository(postgres.TransactionalPGRepository):
                     "mag": u.Quantity(np.asarray(mags, dtype=np.float64), mag_unit, copy=False),
                     "e_mag": u.Quantity(np.asarray(e_mags, dtype=np.float64), e_mag_unit, copy=False),
                     "ebv": u.Quantity(_optional_floats(ebv), ebv_unit, copy=False),
-                    "t": u.Quantity(_optional_floats(morph_t), dimensionless, copy=False),
+                    "t": _optional_floats(morph_t),
                     "a25": u.Quantity(_optional_floats(a25), a25_unit, copy=False),
                     "b25": u.Quantity(_optional_floats(b25), b25_unit, copy=False),
                     "a_ebv": u.Quantity(
@@ -749,7 +748,7 @@ class Repository(postgres.TransactionalPGRepository):
                             dtype=np.float64,
                             count=len(photsys),
                         ),
-                        dimensionless,
+                        u.dimensionless_unscaled,
                         copy=False,
                     ),
                 },

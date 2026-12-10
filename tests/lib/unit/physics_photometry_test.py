@@ -39,7 +39,7 @@ def _a_ebv(photsys: str, filt: str, r_v: str = phys.DEFAULT_R_V) -> float:
 def test_bottinelli_ai_matches_hyperleda(name: str, t: float, logr25: float, ai: float) -> None:
     ratio = 10.0**logr25
     got = phys.bottinelli_ai(
-        _q(t, u.dimensionless_unscaled),
+        np.asarray([t], dtype=float),
         _q(ratio, "arcsec"),
         _q(1.0, "arcsec"),
     )
@@ -49,7 +49,7 @@ def test_bottinelli_ai_matches_hyperleda(name: str, t: float, logr25: float, ai:
 
 def test_bottinelli_ai_invalid_inputs_are_nan() -> None:
     got = phys.bottinelli_ai(
-        u.Quantity([5.0, 5.0, 5.0], u.dimensionless_unscaled),
+        np.asarray([5.0, 5.0, 5.0], dtype=float),
         u.Quantity([20.0, float("nan"), 20.0], u.Unit("arcsec")),
         u.Quantity([10.0, 10.0, 0.0], u.Unit("arcsec")),
     )
@@ -100,9 +100,6 @@ def test_f99_coefficients_match_sf11_table6(
 # expected A_λ from NED SF11 Galactic extinction table for NGC 891
 # (https://ned.ipac.caltech.edu/, SF11 recalibration of SFD98).
 # Coefficient looked up from F99_REDDENING_COEFFICIENTS (SF11 Table 6).
-_NGC891_EBV_SFD = 0.06495865434408188
-
-
 @pytest.mark.parametrize(
     ("photsys", "filt", "a_ned"),
     [
@@ -123,7 +120,7 @@ _NGC891_EBV_SFD = 0.06495865434408188
 )
 def test_galactic_extinction_matches_ned_sf11(photsys: str, filt: str, a_ned: float) -> None:
     got = phys.galactic_extinction(
-        _q(_NGC891_EBV_SFD, "mag"),
+        _q(0.06495865434408188, "mag"),
         _q(_a_ebv(photsys, filt), u.dimensionless_unscaled),
     )
     assert _value(got) == pytest.approx(a_ned, abs=0.001), f"NGC 891 {photsys}/{filt}"
@@ -196,12 +193,12 @@ def test_correct_photometry_matches_hyperleda_btc(
     logr25: float,
     btc: float,
 ) -> None:
-    a_ebv = phys.LANDOLT_B_A_EBV
+    a_ebv = _a_ebv("Landolt", "B")
     got = phys.correct_photometry(
         _q(bt, "mag"),
         _q(ag / a_ebv, "mag"),
         _q(a_ebv, u.dimensionless_unscaled),
-        _q(t, u.dimensionless_unscaled),
+        np.asarray([t], dtype=float),
         _q(10.0**logr25, "arcsec"),
         _q(1.0, "arcsec"),
     )
@@ -213,7 +210,7 @@ def test_correct_photometry_invalid_inputs_are_nan() -> None:
         u.Quantity([14.0, 14.0, 14.0], u.Unit("mag")),
         u.Quantity([0.2, 0.2, float("nan")], u.Unit("mag")),
         u.Quantity([1.813, 1.813, 1.813], u.dimensionless_unscaled),
-        u.Quantity([5.0, float("nan"), 5.0], u.dimensionless_unscaled),
+        np.asarray([5.0, float("nan"), 5.0], dtype=float),
         u.Quantity([20.0, 20.0, 20.0], u.Unit("arcsec")),
         u.Quantity([10.0, 10.0, 10.0], u.Unit("arcsec")),
     )
@@ -228,7 +225,7 @@ def test_correct_photometry_early_type_zero_internal() -> None:
         _q(14.0, "mag"),
         _q(0.2, "mag"),
         _q(1.813, u.dimensionless_unscaled),
-        _q(-5.1, u.dimensionless_unscaled),
+        np.asarray([-5.1], dtype=float),
         _q(20.0, "arcsec"),
         _q(10.0, "arcsec"),
     )

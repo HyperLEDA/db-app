@@ -33,7 +33,7 @@ def correct_photometry(
     mag: u.Quantity,
     ebv: u.Quantity,
     a_ebv: u.Quantity,
-    t: u.Quantity,
+    t: np.ndarray,
     a25: u.Quantity,
     b25: u.Quantity,
 ) -> u.Quantity:
