@@ -5,25 +5,9 @@ from typing import Any, final
 from psycopg.types.json import Json
 
 from app.adminapi import repository
-from app.adminapi.domain.references import registry
 from app.adminapi.repository import references
 from app.lib.web.errors import ConflictError, NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
-
-
-def _format_option_description(row: dict[str, Any], display: registry.ReferenceOptionDisplay) -> str | None:
-    parts: list[str] = []
-    for column_name in display.description_columns:
-        value = row.get(column_name)
-        if value is None:
-            continue
-        if isinstance(value, list):
-            parts.append(", ".join(str(item) for item in value))
-        else:
-            parts.append(str(value))
-    if not parts:
-        return None
-    return ", ".join(parts)
 
 
 def _postgres_to_data_type(
@@ -234,10 +218,8 @@ def _require_metadata(
     schema: str,
     table: str,
 ) -> references.ReferenceTableInfo:
-    if not registry.is_allowed_reference(schema, table):
-        raise NotFoundError(entity_name="reference table", entity=f"{schema}.{table}")
     metadata = repo.get_reference_table_metadata(schema, table)
-    if not metadata.columns:
+    if metadata.table_type != "reference" or not metadata.columns:
         raise NotFoundError(entity_name="reference table", entity=f"{schema}.{table}")
     return metadata
 
@@ -360,11 +342,11 @@ class ReferencesManager:
         self._repo = repo
 
     def list_references(self) -> spec.ListReferencesResponse:
-        references: list[spec.ReferenceResourceDescriptor] = []
-        for resource in registry.REFERENCE_RESOURCES:
-            metadata = self._repo.get_reference_table_metadata(resource.schema, resource.table)
-            references.append(_resource_descriptor(metadata))
-        return spec.ListReferencesResponse(references=references)
+        descriptors: list[spec.ReferenceResourceDescriptor] = []
+        for schema, table in self._repo.list_reference_tables():
+            metadata = self._repo.get_reference_table_metadata(schema, table)
+            descriptors.append(_resource_descriptor(metadata))
+        return spec.ListReferencesResponse(references=descriptors)
 
     def list_rows(
         self,
@@ -408,16 +390,10 @@ class ReferencesManager:
 
         target_schema = column.foreign_key.schema
         target_table = column.foreign_key.table
-        if not registry.is_allowed_reference(target_schema, target_table):
-            raise RuleValidationError(f"Referenced table '{target_schema}.{target_table}' is not available")
-
         target_metadata = self._repo.get_reference_table_metadata(target_schema, target_table)
-        display = registry.REFERENCE_OPTION_DISPLAY.get(
-            (target_schema, target_table),
-            registry.ReferenceOptionDisplay(label_column=target_metadata.primary_key_columns[0]),
-        )
-        if display.label_column not in target_metadata.columns:
-            raise RuleValidationError(f"Option label column '{display.label_column}' was not found")
+        if target_metadata.table_type != "reference" or not target_metadata.primary_key_columns:
+            raise RuleValidationError(f"Referenced table '{target_schema}.{target_table}' is not available")
+        label_column = target_metadata.primary_key_columns[0]
 
         column_names = list(target_metadata.columns)
         rows_data = self._repo.list_reference_options(
@@ -440,8 +416,7 @@ class ReferencesManager:
         items = [
             spec.ReferenceFieldOption(
                 value=_db_value_to_json(row[value_column], value_data_type),
-                label=str(row.get(display.label_column) or row[value_column]),
-                description=_format_option_description(row, display),
+                label=str(row.get(label_column) or row[value_column]),
             )
             for row in rows_data
         ]

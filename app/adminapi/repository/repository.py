@@ -255,6 +255,9 @@ class Repository(postgres.TransactionalPGRepository):
     ) -> references.ReferenceTableInfo:
         return self._references.get_table_metadata(schema_name, table_name)
 
+    def list_reference_tables(self) -> list[tuple[str, str]]:
+        return self._references.list_reference_tables()
+
     def count_reference_rows(
         self,
         schema: str,
