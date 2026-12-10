@@ -96,6 +96,11 @@ pythonpath = ["."]
 addopts = "-W ignore::DeprecationWarning"
 testpaths = ["tests"]
 
+[tool.custom-checks.CUSTOM001]
+script = "check_single_use_constants.py"
+paths = ["app/lib/physics"]
+reference_paths = ["app"]
+
 [tool.ruff]
 line-length = 120
 src = ["."]
@@ -106,6 +111,7 @@ docstring-code-line-length = 60
 
 [tool.ruff.lint]
 preview = true
+external = ["CUSTOM"]
 ignore = [
     "N818", # ignore SomeException -> SomeError rule
     "B024", # abstract class without abstract methods

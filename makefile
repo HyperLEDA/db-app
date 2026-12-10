@@ -69,6 +69,9 @@ check:
 		--config=pyproject.toml
 	@echo "Linter ok."
 
+	@uv run python scripts/run_custom_checks.py
+	@echo "Custom linter ok."
+
 	@output=$$(uv run lint-imports 2>&1); exit_code=$$?; \
 	if [ $$exit_code -ne 0 ]; then echo "$$output"; fi; \
 	exit $$exit_code

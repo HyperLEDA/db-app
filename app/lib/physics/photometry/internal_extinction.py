@@ -4,13 +4,6 @@ from astropy import units as u
 DEFAULT_R_V = "3.1"
 _C = 0.04
 
-__all__ = [
-    "DEFAULT_R_V",
-    "F99_REDDENING_COEFFICIENTS",
-    "bottinelli_ai",
-    "internal_extinction_in_band",
-]
-
 # (photsys, filter, lambda_eff_angstrom, {r_v: a_ebv})
 # Source: Schlafly & Finkbeiner 2011, Table 6 (Fitzpatrick 1999 R_V grid).
 F99_REDDENING_COEFFICIENTS: tuple[tuple[str, str, float, dict[str, float]], ...] = (
