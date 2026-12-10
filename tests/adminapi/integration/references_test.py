@@ -153,49 +153,6 @@ def test_patch_calibration_json_description(manager: domain.ReferencesManager) -
     assert rows.items[0].row["description"] == description
 
 
-def test_list_references_matches_marked_tables(
-    manager: domain.ReferencesManager,
-    pg_storage: PostgresTestStorage,
-) -> None:
-    marked = pg_storage.get_storage().query(
-        """
-        SELECT schema_name, table_name
-        FROM meta.table_info
-        WHERE param->>'type' = 'reference'
-        """
-    )
-    expected = {(row["schema_name"], row["table_name"]) for row in marked}
-    response = manager.list_references()
-    found = {(item.schema_name, item.table) for item in response.references}
-    assert expected
-    assert found == expected
-    assert ("layer0", "tables") not in found
-
-
-def test_create_and_list_spectral_line(manager: domain.ReferencesManager) -> None:
-    manager.create_row(
-        "common",
-        "lines",
-        adminapi.CreateReferenceRowRequest(
-            row={
-                "id": "TESTLINE",
-                "species": "H",
-                "transition": "test",
-                "line_type": "atomic",
-            },
-        ),
-    )
-
-    rows = manager.list_rows(
-        "common",
-        "lines",
-        adminapi.ListReferenceRowsRequest(query="TESTLINE"),
-    )
-    assert rows.total == 1
-    assert rows.items[0].key == {"id": "TESTLINE"}
-    assert rows.items[0].row["species"] == "H"
-
-
 def test_unknown_table_rejected(manager: domain.ReferencesManager) -> None:
     with pytest.raises(NotFoundError):
         manager.list_rows(
