@@ -11,7 +11,7 @@ from app.lib.physics import velocity as phys
 from app.specs import fieldapi as spec
 
 DOWNLOAD_HEADERS = {
-    "User-Agent": "HyperLEDA-fieldapi",
+    "User-Agent": "LEDA-fieldapi",
     "Referer": "https://projets.ip2i.in2p3.fr/cosmicflows/",
 }
 

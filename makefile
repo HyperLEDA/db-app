@@ -30,13 +30,13 @@ check-migrations:
 	fi; \
 
 check-schema:
-	docker compose stop hyperledadb
-	docker compose rm -f -v hyperledadb
-	docker compose up -d --wait hyperledadb
+	docker compose stop ledadb
+	docker compose rm -f -v ledadb
+	docker compose up -d --wait ledadb
 	STORAGE_ENDPOINT=localhost \
 	STORAGE_PORT=6432 \
-	STORAGE_DBNAME=hyperleda \
-	STORAGE_USER=hyperleda \
+	STORAGE_DBNAME=leda \
+	STORAGE_USER=leda \
 	STORAGE_PASSWORD=$${POSTGRES_PASSWORD:-password} \
 	uv run migrate
 	bunx schemalint@2.3.2

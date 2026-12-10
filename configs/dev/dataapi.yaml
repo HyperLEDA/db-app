@@ -7,8 +7,8 @@ server:
 storage:
   endpoint: localhost
   port: 6432
-  dbname: hyperleda
-  user: hyperleda_reader
+  dbname: leda
+  user: leda_reader
   password: password
 
 tracing:

@@ -53,9 +53,9 @@ class PostgresTestStorage:
             self.config = postgres.PgStorageConfig(
                 endpoint="localhost",
                 port=6432,
-                user="hyperleda",
+                user="leda",
                 password="password",
-                dbname="hyperleda",
+                dbname="leda",
             )
 
         self.storage = postgres.PgStorage(self.config, logger, enum_registry)
@@ -69,9 +69,9 @@ class PostgresTestStorage:
             self.container = pgcontainer.PostgresContainer(
                 "postgis/postgis:17-3.5-alpine@sha256:f63cf3c8acfd305a5b33d34b2667509b53465924999fe2ec276166080c16319b",
                 port=5432,
-                user="hyperleda",
+                user="leda",
                 password="password",
-                dbname="hyperleda",
+                dbname="leda",
             ).with_bind_ports(5432, self.port)
         except Exception as e:
             raise RuntimeError("Failed to start postgres container. Did you forget to start Docker daemon?") from e
@@ -79,9 +79,9 @@ class PostgresTestStorage:
         return postgres.PgStorageConfig(
             endpoint="localhost",
             port=self.port,
-            user="hyperleda",
+            user="leda",
             password="password",
-            dbname="hyperleda",
+            dbname="leda",
         )
 
     @staticmethod

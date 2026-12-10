@@ -69,7 +69,7 @@ def heliocentric_cz_to_z(cz: u.Quantity) -> u.Quantity:
         z = \frac{cz}{c}
 
     with :math:`c` the speed of light. This is the low-:math:`z` definition used
-    throughout HyperLEDA (``v`` / ``z``).
+    throughout LEDA (``v`` / ``z``).
     """
     return (cz / constants.c).to(u.dimensionless_unscaled)
 
@@ -97,7 +97,7 @@ def velocity_wrt_apex(
 ) -> tuple[u.Quantity, u.Quantity]:
     r"""Recession velocity in an apex rest frame with first-order error propagation.
 
-    Implements the HyperLEDA / NED additive projection
+    Implements the LEDA / NED additive projection
 
     .. math::
 
@@ -109,7 +109,7 @@ def velocity_wrt_apex(
     from the analytic derivatives of the projection.
 
     See also Karachentsev & Makarov (1996) for the Local Group apex historically
-    used by HyperLEDA ``vlg``, and Planck 2015/2016 for the CMB apex used by
+    used by LEDA ``vlg``, and Planck 2015/2016 for the CMB apex used by
     ``v3k``.
     """
     cz = cz.to(_KMS)

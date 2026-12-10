@@ -391,7 +391,7 @@ Each merge maps source PGCs onto one target PGC. Source PGC identifiers themselv
                 api.save_structured_data,
                 "Write structured data to layer 1",
                 """Bulk write columnar data into a layer 1 catalog table. Records are identified by
-internal HyperLEDA IDs (must already be registered there). Use `catalog` to target `icrs`,
+internal LEDA IDs (must already be registered there). Use `catalog` to target `icrs`,
 `designation`, or `redshift`. Column names and units are given once; `data` is a 2D array of rows.
 For every column that has unit metadata in the database, the request must include that column in
 `units`.

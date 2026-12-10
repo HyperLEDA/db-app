@@ -111,7 +111,7 @@ def bottinelli_ai(
 ) -> u.Quantity:
     r"""B-band internal extinction from morphological type and axis ratio.
 
-    Implements Bottinelli et al. (1995, A&A 296, 64), as used by HyperLEDA
+    Implements Bottinelli et al. (1995, A&A 296, 64), as used by LEDA
     (`calai6` in the legacy homogenisation pipeline):
 
     .. math::

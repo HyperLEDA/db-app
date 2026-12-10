@@ -34,7 +34,7 @@ def adminapi_server(pg_storage: PostgresTestStorage) -> Generator[AdminAPIServer
     os.environ["SERVER_PORT"] = str(server_port)
     os.environ["STORAGE_ENDPOINT"] = "localhost"
     os.environ["STORAGE_PORT"] = str(pg_storage.port)
-    os.environ["STORAGE_USER"] = "hyperleda"
+    os.environ["STORAGE_USER"] = "leda"
     os.environ["STORAGE_PASSWORD"] = "password"
     os.environ["CLIENTS_ADS_TOKEN"] = "test"
     os.environ["AUTH_ENABLED"] = "false"

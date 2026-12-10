@@ -5,7 +5,7 @@ services:
       - "16686:16686"
       - "4317:4317"
 
-  hyperledadb:
+  ledadb:
     image: postgis/postgis:17-3.5
     shm_size: "2gb"
     command:
@@ -13,18 +13,18 @@ services:
       - -c
       - shared_buffers=2GB
     environment:
-      POSTGRES_DB: "hyperleda"
-      POSTGRES_USER: "hyperleda"
+      POSTGRES_DB: "leda"
+      POSTGRES_USER: "leda"
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
     ports:
       - "6432:5432"
     volumes:
-      - hyperledadb-data:/var/lib/postgresql/data
+      - ledadb-data:/var/lib/postgresql/data
     healthcheck:
-      test: psql 'host=localhost port=5432 dbname=hyperleda user=hyperleda password=$${POSTGRES_PASSWORD}' -qtA -c 'select 1;' || exit 1
+      test: psql 'host=localhost port=5432 dbname=leda user=leda password=$${POSTGRES_PASSWORD}' -qtA -c 'select 1;' || exit 1
       timeout: 5s
       interval: 5s
       retries: 5
 
 volumes:
-  hyperledadb-data:
+  ledadb-data:
