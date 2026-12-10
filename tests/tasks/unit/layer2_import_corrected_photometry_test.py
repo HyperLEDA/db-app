@@ -71,3 +71,11 @@ def test_correct_photometry_skips_non_finite_physics_inputs() -> None:
 def test_correct_photometry_skips_bad_e_mag() -> None:
     corrected = layer2_import_corrected_photometry.correct_photometry(_row(e_mag=25.0))
     assert len(corrected) == 0
+
+
+def test_correct_photometry_skips_out_of_range_corrected_mag() -> None:
+    # After subtracting large galactic extinction the corrected mag falls below -5.
+    corrected = layer2_import_corrected_photometry.correct_photometry(
+        _row(mag=22.770195, ebv=15.513574, a_ebv=4.239, t=5.0, a25=20.0, b25=10.0)
+    )
+    assert len(corrected) == 0

@@ -13,6 +13,13 @@ def _value(quantity: u.Quantity) -> float:
     return float(np.asarray(quantity.to_value(u.Unit("mag")), dtype=float)[0])
 
 
+def _a_ebv(photsys: str, filt: str, r_v: str = phys.DEFAULT_R_V) -> float:
+    for system, name, _lambda_eff, values in phys.F99_REDDENING_COEFFICIENTS:
+        if system == photsys and name == filt:
+            return values[r_v]
+    raise KeyError(f"missing F99 coefficient for {photsys}/{filt} at R_V={r_v}")
+
+
 # HyperLEDA homogenized (t, logr25, ai) from object pages such as
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891 (legacy host currently down;
 # values from cached excerpts). Axis ratio R = 10**logr25.
@@ -52,33 +59,124 @@ def test_bottinelli_ai_invalid_inputs_are_nan() -> None:
     assert np.isnan(values[2])
 
 
-# SFD E(B-V) and Fitzpatrick R_V=3.1 A_λ from HyperLEDA fieldapi reddening.
+# Schlafly & Finkbeiner 2011, Table 6 (2011ApJ...737..103S), R_V=3.1 F99 law.
+# ASCII supplement: https://iopscience.iop.org/0004-637X/737/2/103/suppdata/apj398709t6_ascii.txt
 @pytest.mark.parametrize(
-    ("name", "ebv", "a_ebv", "a_lambda"),
+    ("photsys", "filt", "lambda_eff", "a_ebv"),
     [
-        ("NGC 891 Landolt B", 0.06496237218379974, 3.626, 0.23555356153845786),
-        ("NGC 891 SDSS g", 0.06496237218379974, 3.303, 0.21457071532309055),
-        ("NGC 253 SDSS g", 0.018742159008979797, 3.303, 0.06190535120666027),
-        ("NGC 5457 SDSS g", 0.008566027507185936, 3.303, 0.028293588856235147),
+        ("Landolt", "U", 3508.2, 4.334),
+        ("Landolt", "B", 4329.0, 3.626),
+        ("Landolt", "V", 5421.7, 2.742),
+        ("Landolt", "R", 6427.8, 2.169),
+        ("Landolt", "I", 8048.4, 1.505),
+        ("SDSS", "u", 3586.8, 4.239),
+        ("SDSS", "g", 4716.7, 3.303),
+        ("SDSS", "r", 6165.1, 2.285),
+        ("SDSS", "i", 7475.9, 1.698),
+        ("SDSS", "z", 8922.9, 1.263),
+        ("UKIRT", "J", 12482.9, 0.709),
+        ("UKIRT", "K", 21897.7, 0.302),
+        ("PS1", "g", 4876.7, 3.172),
+        ("DECam", "g", 4796.6, 3.237),
     ],
 )
-def test_galactic_extinction_matches_sfd_f99(name: str, ebv: float, a_ebv: float, a_lambda: float) -> None:
-    got = phys.galactic_extinction(_q(ebv, "mag"), _q(a_ebv, u.dimensionless_unscaled))
+def test_f99_coefficients_match_sf11_table6(
+    photsys: str,
+    filt: str,
+    lambda_eff: float,
+    a_ebv: float,
+) -> None:
+    match = next(
+        (row for row in phys.F99_REDDENING_COEFFICIENTS if row[0] == photsys and row[1] == filt),
+        None,
+    )
+    assert match is not None, f"{photsys}/{filt}"
+    got_lambda, got_values = match[2], match[3]
+    assert got_lambda == pytest.approx(lambda_eff)
+    assert got_values[phys.DEFAULT_R_V] == pytest.approx(a_ebv)
+
+
+# NGC 891: SFD E(B-V) from HyperLEDA fieldapi at (ra, dec) = (35.6392, 42.3492);
+# expected A_λ from NED SF11 Galactic extinction table for NGC 891
+# (https://ned.ipac.caltech.edu/, SF11 recalibration of SFD98).
+# Coefficient looked up from F99_REDDENING_COEFFICIENTS (SF11 Table 6).
+_NGC891_EBV_SFD = 0.06495865434408188
+
+
+@pytest.mark.parametrize(
+    ("photsys", "filt", "a_ned"),
+    [
+        ("Landolt", "U", 0.282),
+        ("Landolt", "B", 0.236),
+        ("Landolt", "V", 0.178),
+        ("Landolt", "R", 0.141),
+        ("Landolt", "I", 0.098),
+        ("SDSS", "u", 0.275),
+        ("SDSS", "g", 0.215),
+        ("SDSS", "r", 0.148),
+        ("SDSS", "i", 0.110),
+        ("SDSS", "z", 0.082),
+        ("UKIRT", "J", 0.046),
+        ("UKIRT", "H", 0.029),
+        ("UKIRT", "K", 0.020),
+    ],
+)
+def test_galactic_extinction_matches_ned_sf11(photsys: str, filt: str, a_ned: float) -> None:
+    got = phys.galactic_extinction(
+        _q(_NGC891_EBV_SFD, "mag"),
+        _q(_a_ebv(photsys, filt), u.dimensionless_unscaled),
+    )
+    assert _value(got) == pytest.approx(a_ned, abs=0.001), f"NGC 891 {photsys}/{filt}"
+
+
+# SFD E(B-V) and A_λ from HyperLEDA fieldapi reddening (high-precision check).
+@pytest.mark.parametrize(
+    ("name", "ebv", "photsys", "filt", "a_lambda"),
+    [
+        ("NGC 891 Landolt B", 0.06496237218379974, "Landolt", "B", 0.23555356153845786),
+        ("NGC 891 SDSS g", 0.06496237218379974, "SDSS", "g", 0.21457071532309055),
+        ("NGC 253 SDSS g", 0.018742159008979797, "SDSS", "g", 0.06190535120666027),
+        ("NGC 5457 SDSS g", 0.008566027507185936, "SDSS", "g", 0.028293588856235147),
+    ],
+)
+def test_galactic_extinction_matches_sfd_f99(
+    name: str,
+    ebv: float,
+    photsys: str,
+    filt: str,
+    a_lambda: float,
+) -> None:
+    got = phys.galactic_extinction(
+        _q(ebv, "mag"),
+        _q(_a_ebv(photsys, filt), u.dimensionless_unscaled),
+    )
     assert _value(got) == pytest.approx(a_lambda, rel=1e-9), name
 
 
-# HyperLEDA ai (B) scaled with Landolt/SDSS F99 A/E(B-V).
+# HyperLEDA Bottinelli A_i,B (object pages / homogenized catalog) scaled with
+# SF11 Table 6 A_λ/E(B-V) relative to Landolt B = 3.626.
+# Expected A_i,λ values are the published HyperLEDA ai times the SF11 ratio.
 @pytest.mark.parametrize(
-    ("name", "ai_b", "a_ebv", "expected"),
+    ("name", "ai_b", "photsys", "filt", "expected"),
     [
-        ("NGC 891 Landolt B", 0.85, 3.626, 0.85),
-        ("NGC 891 Landolt V", 0.85, 2.742, 0.85 * 2.742 / 3.626),
-        ("NGC 891 SDSS g", 0.85, 3.303, 0.85 * 3.303 / 3.626),
-        ("NGC 5457 Landolt B", 0.03, 3.626, 0.03),
+        ("NGC 891 Landolt B", 0.85, "Landolt", "B", 0.85),
+        ("NGC 891 Landolt V", 0.85, "Landolt", "V", 0.6427744070601213),
+        ("NGC 891 SDSS g", 0.85, "SDSS", "g", 0.7742829564258136),
+        ("NGC 5457 Landolt B", 0.03, "Landolt", "B", 0.03),
+        ("NGC 5457 SDSS g", 0.03, "SDSS", "g", 0.027327633756205186),
     ],
 )
-def test_internal_extinction_in_band(name: str, ai_b: float, a_ebv: float, expected: float) -> None:
-    got = phys.internal_extinction_in_band(_q(ai_b, "mag"), _q(a_ebv, u.dimensionless_unscaled))
+def test_internal_extinction_in_band(
+    name: str,
+    ai_b: float,
+    photsys: str,
+    filt: str,
+    expected: float,
+) -> None:
+    got = phys.internal_extinction_in_band(
+        _q(ai_b, "mag"),
+        _q(_a_ebv(photsys, filt), u.dimensionless_unscaled),
+    )
     assert _value(got) == pytest.approx(expected, rel=1e-9), name
 
 
@@ -125,20 +223,6 @@ def test_correct_photometry_invalid_inputs_are_nan() -> None:
     assert np.isnan(values[2])
 
 
-def test_correct_photometry_unphysical_corrected_mag_is_nan() -> None:
-    got = phys.correct_photometry(
-        u.Quantity([22.770195, 17.013554], u.Unit("mag")),
-        u.Quantity([15.513574, 15.513574], u.Unit("mag")),
-        u.Quantity([4.239, 1.263], u.dimensionless_unscaled),
-        u.Quantity([5.0, 5.0], u.dimensionless_unscaled),
-        u.Quantity([20.0, 20.0], u.Unit("arcsec")),
-        u.Quantity([10.0, 10.0], u.Unit("arcsec")),
-    )
-    values = np.asarray(got.to_value(u.Unit("mag")), dtype=float)
-    assert np.isnan(values[0])
-    assert np.isfinite(values[1])
-
-
 def test_correct_photometry_early_type_zero_internal() -> None:
     got = phys.correct_photometry(
         _q(14.0, "mag"),
@@ -149,7 +233,3 @@ def test_correct_photometry_early_type_zero_internal() -> None:
         _q(10.0, "arcsec"),
     )
     assert _value(got) == pytest.approx(14.0 - 1.813 * 0.2)
-
-
-def test_landolt_b_coefficient() -> None:
-    assert phys.LANDOLT_B_A_EBV == pytest.approx(3.626)

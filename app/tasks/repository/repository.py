@@ -17,12 +17,16 @@ from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
 from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch.models import ParameterMatches
+from app.lib.physics import photometry as phys
 from app.lib.storage import enums, mapping, postgres
 
 BULK_NEW_RECORDS_PGC_THRESHOLD = 2_000
 _BULK_WORK_MEM = "128MB"
 _BULK_PARALLEL_WORKERS = 3
 _DATATYPE_DTYPE = f"U{max(len(member.value) for member in enums.DataType)}"
+_A_EBV_BY_BAND: dict[tuple[str, str], float] = {
+    (photsys, filt): values[phys.DEFAULT_R_V] for photsys, filt, _lambda_eff, values in phys.F99_REDDENING_COEFFICIENTS
+}
 
 
 def _optional_floats(values: list[Any]) -> np.ndarray:
@@ -712,24 +716,20 @@ class Repository(postgres.TransactionalPGRepository):
             params = [probed_pgcs]
         select_query = sql.SQL(
             """
-            SELECT p.pgc, p.band, p.mag, p.e_mag, o.ebv, m.t, g.a25, g.b25, r.a_ebv
+            SELECT p.pgc, p.band, p.mag, p.e_mag, o.ebv, m.t, g.a25, g.b25, b.photsys, b.name
             FROM layer2.photometry AS p
             LEFT JOIN layer2.objects AS o ON o.pgc = p.pgc
             LEFT JOIN layer2.morphology AS m ON m.pgc = p.pgc
             LEFT JOIN layer2.geometry AS g ON g.pgc = p.pgc
             JOIN photometry.calib_bands AS cb ON cb.id = p.band
             JOIN photometry.bands AS b ON b.id = cb.band
-            LEFT JOIN photometry.reddening AS r
-              ON r.photsys = b.photsys
-             AND r.filter = b.name
-             AND r.r_v = '3.1'::photometry.r_v_type
             WHERE {}
             ORDER BY p.pgc
             """
         ).format(pgc_filter)
 
         def _build(pgcs: list[int], cols: Sequence[list[Any]]) -> table.QTable:
-            bands, mags, e_mags, ebv, morph_t, a25, b25, a_ebv = cols
+            bands, mags, e_mags, ebv, morph_t, a25, b25, photsys, filt = cols
             return table.QTable(
                 {
                     "pgc": np.asarray(pgcs, dtype=np.int64),
@@ -740,7 +740,18 @@ class Repository(postgres.TransactionalPGRepository):
                     "t": u.Quantity(_optional_floats(morph_t), dimensionless, copy=False),
                     "a25": u.Quantity(_optional_floats(a25), a25_unit, copy=False),
                     "b25": u.Quantity(_optional_floats(b25), b25_unit, copy=False),
-                    "a_ebv": u.Quantity(_optional_floats(a_ebv), dimensionless, copy=False),
+                    "a_ebv": u.Quantity(
+                        np.fromiter(
+                            (
+                                _A_EBV_BY_BAND.get((str(system), str(name)), np.nan)
+                                for system, name in zip(photsys, filt, strict=True)
+                            ),
+                            dtype=np.float64,
+                            count=len(photsys),
+                        ),
+                        dimensionless,
+                        copy=False,
+                    ),
                 },
                 copy=False,
             )
@@ -748,7 +759,7 @@ class Repository(postgres.TransactionalPGRepository):
         return self._iter_copy_pgc_batches(
             select_query,
             params,
-            ("int4", "text", "float4", "float4", "float4", "float4", "float4", "float4", "float4"),
+            ("int4", "text", "float4", "float4", "float4", "float4", "float4", "float4", "text", "text"),
             _build,
             batch_size,
             bulk=bulk,

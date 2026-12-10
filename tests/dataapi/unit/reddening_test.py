@@ -23,22 +23,10 @@ class _FakeFieldAPIClient(fieldapi_spec.FieldAPIClient):
 
 
 class _FakeRepository:
-    def list_reddening(self, photsys: str, r_v: str = "3.1") -> list[repository.ReddeningCoefficient]:
-        if photsys == "Landolt":
-            return [
-                repository.ReddeningCoefficient(filter="U", lambda_eff=3508.2, a_ebv=4.334),
-                repository.ReddeningCoefficient(filter="V", lambda_eff=5421.7, a_ebv=2.742),
-            ]
-        if photsys == "SDSS":
-            return [
-                repository.ReddeningCoefficient(filter="g", lambda_eff=4702.5, a_ebv=3.237),
-            ]
-        return []
-
-    def list_reddening_systems(self, r_v: str = "3.1") -> list[repository.ReddeningPhotometricSystem]:
+    def list_photometric_systems(self, system_ids: list[str]) -> list[repository.PhotometricSystem]:
         return [
-            repository.ReddeningPhotometricSystem(id="Landolt", description="Landolt photometric system"),
-            repository.ReddeningPhotometricSystem(id="SDSS", description="Sloan Digital Sky Survey"),
+            repository.PhotometricSystem(id=system_id, description=f"{system_id} photometric system")
+            for system_id in sorted(system_ids)
         ]
 
 
@@ -62,9 +50,11 @@ def test_calculate_batches_unique_coordinates() -> None:
     )
 
     assert len(fieldapi_client.sampled_coordinates) == 2
+    assert results[0].filters[0].filter == "U"
     assert results[0].filters[0].a == pytest.approx(4.334 * 0.03)
     assert results[1].filters[0].a == pytest.approx(4.334 * 0.04)
-    assert results[2].filters[0].a == pytest.approx(3.237 * 0.03)
+    sdss_g = next(item for item in results[2].filters if item.filter == "g")
+    assert sdss_g.a == pytest.approx(3.303 * 0.03)
 
 
 def test_calculate_reddening_returns_results_in_input_order() -> None:
@@ -142,7 +132,7 @@ def test_build_response_returns_observed_and_corrected_photometry() -> None:
                             band="g",
                             magsys="AB",
                             wavelength=4702.5,
-                            mag=13.0 - 3.237 * 0.03,
+                            mag=13.0 - 3.303 * 0.03,
                             e_mag=0.1,
                             photsys="SDSS",
                             filter="g",
@@ -164,7 +154,7 @@ def test_build_response_returns_observed_and_corrected_photometry() -> None:
     assert len(catalogs.photometry) == 2
     assert catalogs.corrected_photometry is not None
     assert len(catalogs.corrected_photometry) == 1
-    assert catalogs.corrected_photometry[0].mag == pytest.approx(13.0 - 3.237 * 0.03)
+    assert catalogs.corrected_photometry[0].mag == pytest.approx(13.0 - 3.303 * 0.03)
 
 
 def test_build_response_without_corrected_photometry() -> None:

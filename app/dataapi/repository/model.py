@@ -3,14 +3,7 @@ from typing import Any
 
 
 @dataclass
-class ReddeningCoefficient:
-    filter: str
-    lambda_eff: float
-    a_ebv: float
-
-
-@dataclass
-class ReddeningPhotometricSystem:
+class PhotometricSystem:
     id: str
     description: str
 
