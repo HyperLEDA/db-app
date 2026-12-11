@@ -17,6 +17,7 @@ from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
 from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.models import ParameterMatches
 from app.lib.physics import photometry as phys
 from app.lib.storage import enums, mapping, postgres
@@ -1503,6 +1504,30 @@ class Repository(postgres.TransactionalPGRepository):
     def submit_crossmatch_batch(self, table_id: int, start: int, stop: int) -> tuple[int, int]:
         with self._storage.get_connection().transaction():
             return crossmatch_submit.submit_plan_batch(self._storage, table_id, start, stop)
+
+    @contextlib.contextmanager
+    def submit_crossmatch_v2_plan(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, batch_size: int
+    ) -> Generator[tuple[int, int]]:
+        with self._storage.get_pool().connection() as conn:
+            self._storage.set_thread_conn(conn)
+            try:
+                conn.execute("SET jit = off")
+                with conn.transaction():
+                    table_id = layer0.require_table_id(self._storage, selection.table_name)
+                    conn.execute("SET LOCAL enable_nestloop = off")
+                    total = crossmatch_submit_v2.create_submit_plan(self._storage, table_id, selection, batch_size)
+                yield table_id, total
+            finally:
+                try:
+                    crossmatch_submit_v2.drop_submit_plan(self._storage)
+                    conn.execute("RESET jit")
+                finally:
+                    self._storage.set_thread_conn(None)
+
+    def submit_crossmatch_v2_batch(self, table_id: int, start: int, stop: int) -> tuple[int, int, int]:
+        with self._storage.get_connection().transaction():
+            return crossmatch_submit_v2.submit_plan_batch(self._storage, table_id, start, stop)
 
     def set_crossmatch_results(
         self,

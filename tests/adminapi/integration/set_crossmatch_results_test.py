@@ -33,13 +33,16 @@ def test_set_crossmatch_results_dual_writes_candidates(pg_storage: PostgresTestS
     candidates = storage.query(
         "SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id, pgc NULLS FIRST"
     )
+    choices = storage.query("SELECT record_id, pgc FROM layer0.crossmatch_choices ORDER BY record_id, pgc NULLS FIRST")
     assert set(crossmatch) == {"far", "near", "hit"}
     assert crossmatch["far"]["metadata"] == {}
     assert crossmatch["near"]["metadata"] == {"candidates": [{"pgc": 100}]}
     assert crossmatch["hit"]["metadata"] == {"candidates": [{"pgc": 200}, {"pgc": 201}]}
-    assert candidates == [
+    expected_rows = [
         {"record_id": "far", "pgc": None},
         {"record_id": "hit", "pgc": 200},
         {"record_id": "hit", "pgc": 201},
         {"record_id": "near", "pgc": 100},
     ]
+    assert candidates == expected_rows
+    assert choices == expected_rows

@@ -5,10 +5,12 @@ from typing import Any
 from psycopg import sql
 
 from app.catalogs.layer0 import rawdata_table, require_table_id, touch_pgcs
+from app.lib.crossmatch import choices as crossmatch_choices
 from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
 from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.query import filtered_record_count, filtered_record_sample, filtered_tablesample
 from app.lib.storage import enums, postgres
 
@@ -46,10 +48,10 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             return
         with self.with_tx():
             with rawdata_table(self._storage, record_ids=[record_id for record_id, _, _ in rows]):
+                choice_rows = [(record_id, candidates) for record_id, _, candidates in rows]
                 crossmatch_data.write_crossmatch_rows(self._storage, rows)
-                crossmatch_selection.write_candidate_rows(
-                    self._storage, [(record_id, candidates) for record_id, _, candidates in rows]
-                )
+                crossmatch_selection.write_candidate_rows(self._storage, choice_rows)
+                crossmatch_choices.write_choice_rows(self._storage, choice_rows)
 
     def assign_record_pgcs(self, record_ids: list[str]) -> None:
         if not record_ids:
@@ -77,6 +79,12 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
                     return 0.0
                 return round(100.0 * passing / scanned, 1)
             percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
+
+    def preview_submit_crossmatch_v2(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float]:
+        table_id = require_table_id(self._storage, selection.table_name)
+        return crossmatch_submit_v2.preview_decisions(self._storage, table_id, selection, sample_size)
 
     def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
         pgcs_to_insert = {record_id: pgc for record_id, pgc in pgcs.items() if pgc is not None}

@@ -9,6 +9,7 @@ from app.adminapi import repository
 from app.adminapi.clients.prefect import PrefectClient
 from app.catalogs import layer0
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.matching import (
     candidate_pgcs,
     distribution_key,
@@ -176,6 +177,58 @@ class CrossmatchManager:
             existing_count=sum(row["outcome"] == "existing" for row in rows),
             eligible_percent=eligible_percent,
             rows=[spec.PreviewSubmitCrossmatchRow.model_validate(row) for row in rows[:_PREVIEW_SUBMIT_ROW_LIMIT]],
+        )
+
+    def start_submit_v2(self, request: spec.StartSubmitCrossmatchV2Request) -> spec.StartSubmitCrossmatchV2Response:
+        if self._prefect is None:
+            raise InternalError("prefect client is not configured")
+        try:
+            params = spec.SubmitCrossmatchV2Params.model_validate(request.params)
+            crossmatch_submit_v2.selection_from(
+                table_name=params.table_name,
+                include_manual=params.include_manual,
+                accept_mode=params.accept_mode,
+                rules_mode=params.rules_mode,
+                rules=params.rules,
+                row_filter=params.row_filter,
+            )
+        except (pydantic.ValidationError, ValueError) as exc:
+            raise RuleValidationError(str(exc)) from exc
+        return spec.StartSubmitCrossmatchV2Response(
+            task_id=self._prefect.create_flow_run(
+                name="Submit crossmatch v2/submit-crossmatch-v2",
+                parameters={"params": params.model_dump()},
+            )
+        )
+
+    def preview_submit_v2(
+        self, request: spec.PreviewSubmitCrossmatchV2Request
+    ) -> spec.PreviewSubmitCrossmatchV2Response:
+        try:
+            selection = crossmatch_submit_v2.selection_from(
+                table_name=request.table_name,
+                include_manual=request.include_manual,
+                accept_mode=request.accept_mode,
+                rules_mode=request.rules_mode,
+                rules=request.rules,
+                row_filter=request.row_filter,
+            )
+        except ValueError as exc:
+            raise RuleValidationError(str(exc)) from exc
+        try:
+            decisions, eligible_percent = self._repo.preview_submit_crossmatch_v2(selection, request.sample_size)
+        except RuntimeError as exc:
+            if "not in layer0.tables" not in str(exc):
+                raise
+            raise NotFoundError(entity_name="table", entity=request.table_name) from exc
+        rows = crossmatch_submit_v2.preview_rows(decisions)
+        return spec.PreviewSubmitCrossmatchV2Response(
+            sample_count=len(decisions),
+            eligible_percent=eligible_percent,
+            new_count=sum(row["outcome"] == "new" for row in rows),
+            existing_count=sum(row["outcome"] == "existing" for row in rows),
+            manual_count=sum(row["outcome"] == "manual" for row in rows),
+            rows=[spec.PreviewSubmitCrossmatchV2Row.model_validate(row) for row in rows[:_PREVIEW_SUBMIT_ROW_LIMIT]],
         )
 
     def preview(self, request: spec.PreviewCrossmatchRequest) -> spec.PreviewCrossmatchResponse:

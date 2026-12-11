@@ -11,6 +11,7 @@ from app.adminapi.repository import model as repo_model
 from app.adminapi.repository.layer0 import records, tables
 from app.catalogs import layer1 as layer1_catalogs
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.storage import enums, postgres
 
 
@@ -197,6 +198,11 @@ class Repository(postgres.TransactionalPGRepository):
 
     def estimate_submit_eligible_percent(self, selection: crossmatch_submit.SubmitSelection) -> float:
         return self._layer0_records.estimate_submit_eligible_percent(selection)
+
+    def preview_submit_crossmatch_v2(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float]:
+        return self._layer0_records.preview_submit_crossmatch_v2(selection, sample_size)
 
     def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
         return self._layer0_records.merge_pgcs(merges)

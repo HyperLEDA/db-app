@@ -127,6 +127,20 @@ class API:
         response = self.actions.preview_submit_crossmatch(request)
         return server.APIOkResponse(data=response)
 
+    def start_submit_crossmatch_v2(
+        self,
+        request: spec.StartSubmitCrossmatchV2Request,
+    ) -> server.APIOkResponse[spec.StartSubmitCrossmatchV2Response]:
+        response = self.actions.start_submit_crossmatch_v2(request)
+        return server.APIOkResponse(data=response)
+
+    def preview_submit_crossmatch_v2(
+        self,
+        request: spec.PreviewSubmitCrossmatchV2Request,
+    ) -> server.APIOkResponse[spec.PreviewSubmitCrossmatchV2Response]:
+        response = self.actions.preview_submit_crossmatch_v2(request)
+        return server.APIOkResponse(data=response)
+
     def set_crossmatch_results(
         self,
         request: spec.SetCrossmatchResultsRequest,
@@ -498,6 +512,26 @@ For every column that has unit metadata in the database, the request must includ
                 (
                     "Count crossmatch records with at most one candidate that would be assigned a PGC, "
                     "and return a sample, without writing anything."
+                ),
+                requires_auth=True,
+            ),
+            server.Route(
+                "/v2/tasks/submit-crossmatch",
+                http.HTTPMethod.POST,
+                api.start_submit_crossmatch_v2,
+                "Start submit crossmatch v2",
+                """Start a task that assigns PGCs from crossmatch candidates using a rules engine.""",
+                requires_auth=True,
+                audit_action=True,
+            ),
+            server.Route(
+                "/v2/tasks/submit-crossmatch/preview",
+                http.HTTPMethod.POST,
+                api.preview_submit_crossmatch_v2,
+                "Preview submit crossmatch v2",
+                (
+                    "Evaluate submit-crossmatch v2 rules on a sample of eligible records "
+                    "and return outcomes without writing anything."
                 ),
                 requires_auth=True,
             ),

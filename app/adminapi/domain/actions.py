@@ -93,6 +93,16 @@ class Actions(interface.Actions):
     def preview_submit_crossmatch(self, r: spec.PreviewSubmitCrossmatchRequest) -> spec.PreviewSubmitCrossmatchResponse:
         return self.crossmatch_manager.preview_submit(r)
 
+    def start_submit_crossmatch_v2(
+        self, r: spec.StartSubmitCrossmatchV2Request
+    ) -> spec.StartSubmitCrossmatchV2Response:
+        return self.crossmatch_manager.start_submit_v2(r)
+
+    def preview_submit_crossmatch_v2(
+        self, r: spec.PreviewSubmitCrossmatchV2Request
+    ) -> spec.PreviewSubmitCrossmatchV2Response:
+        return self.crossmatch_manager.preview_submit_v2(r)
+
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
         return self.crossmatch_manager.set_crossmatch_results(r)
 

@@ -365,6 +365,64 @@ class PreviewSubmitCrossmatchResponse(pydantic.BaseModel):
     rows: list[PreviewSubmitCrossmatchRow]
 
 
+SubmitAcceptMode = Literal["no_candidates", "exactly_one", "both"]
+SubmitRulesMode = Literal["and", "or"]
+
+
+class SubmitCrossmatchV2Selection(pydantic.BaseModel):
+    table_name: str = pydantic.Field(min_length=1, description="Layer 0 table name")
+    row_filter: str = pydantic.Field(default="", description="SQL boolean on rawdata columns")
+    include_manual: bool = pydantic.Field(default=False, description="Include manual crossmatch_choices")
+    accept_mode: SubmitAcceptMode = pydantic.Field(
+        default="both",
+        description="Accept zero survivors as NEW, exactly one as EXISTING, or both",
+    )
+    rules_mode: SubmitRulesMode = pydantic.Field(
+        default="or",
+        description="Combine rule masks with AND or OR; ignored when rules is empty",
+    )
+    rules: dict[str, dict[str, Any]] = pydantic.Field(
+        default_factory=dict,
+        description="Named submit rules and their parameters",
+    )
+
+
+class SubmitCrossmatchV2Params(SubmitCrossmatchV2Selection):
+    batch_size: int = pydantic.Field(default=5000, ge=1, le=10_000, description="Records submitted per batch")
+
+
+class StartSubmitCrossmatchV2Request(WriteRequest):
+    params: dict[str, Any]
+
+
+class StartSubmitCrossmatchV2Response(pydantic.BaseModel):
+    task_id: str
+
+
+class PreviewSubmitCrossmatchV2Request(SubmitCrossmatchV2Selection):
+    sample_size: int = pydantic.Field(
+        default=5000, ge=1, le=10_000, description="Eligible records sampled (usually the batch size)"
+    )
+
+
+class PreviewSubmitCrossmatchV2Row(pydantic.BaseModel):
+    record_id: str
+    outcome: str
+    pgc: int | None = None
+    candidates: list[int]
+    surviving_pgcs: list[int]
+    rules: dict[str, bool] | None = None
+
+
+class PreviewSubmitCrossmatchV2Response(pydantic.BaseModel):
+    sample_count: int
+    eligible_percent: float
+    new_count: int
+    existing_count: int
+    manual_count: int
+    rows: list[PreviewSubmitCrossmatchV2Row]
+
+
 class PreviewStructuredUploadRequest(pydantic.BaseModel):
     catalog: str
     table_name: str
