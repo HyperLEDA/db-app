@@ -15,6 +15,7 @@ from app.catalogs import layer0, layer1, layer2, table_statistics
 from app.lib import concurrency
 from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch.models import ParameterMatches
 from app.lib.physics import photometry as phys
@@ -1512,6 +1513,13 @@ class Repository(postgres.TransactionalPGRepository):
             return
         with self.with_tx():
             crossmatch_data.write_crossmatch_rows(self._storage, rows)
+            layer0.touch_tables(self._storage, [table_id])
+
+    def set_crossmatch_candidates(self, table_id: int, rows: Sequence[tuple[str, Sequence[int]]]) -> None:
+        if not rows:
+            return
+        with self.with_tx():
+            crossmatch_selection.write_candidate_rows(self._storage, rows)
             layer0.touch_tables(self._storage, [table_id])
 
 

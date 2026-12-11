@@ -7,6 +7,7 @@ from psycopg import sql
 from app.catalogs.layer0 import rawdata_table, require_table_id, touch_pgcs
 from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch.query import filtered_record_count, filtered_record_sample, filtered_tablesample
 from app.lib.storage import enums, postgres
@@ -46,6 +47,9 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         with self.with_tx():
             with rawdata_table(self._storage, record_ids=[record_id for record_id, _, _ in rows]):
                 crossmatch_data.write_crossmatch_rows(self._storage, rows)
+                crossmatch_selection.write_candidate_rows(
+                    self._storage, [(record_id, candidates) for record_id, _, candidates in rows]
+                )
 
     def assign_record_pgcs(self, record_ids: list[str]) -> None:
         if not record_ids:

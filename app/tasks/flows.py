@@ -20,6 +20,7 @@ from app.lib import formula, structlog_config, tracing
 from app.specs import adminapi as spec
 from app.tasks import interface, structured_upload
 from app.tasks.crossmatch.task import CrossmatchTask
+from app.tasks.crossmatch_v2.task import CrossmatchV2Task
 from app.tasks.submit_crossmatch.task import SubmitCrossmatchTask
 
 _tracer = trace.get_tracer("tasks")
@@ -341,6 +342,22 @@ def crossmatch(params: dict[str, Any]) -> None:
     run_crossmatch(params)
 
 
+def run_crossmatch_v2(params: Mapping[str, Any]) -> None:
+    log = _flow_logger()
+    task = CrossmatchV2Task(log, params)
+    _execute_task(task, "tasks.crossmatch_v2", {"task.table_name": str(params.get("table_name", ""))})
+
+
+@flow(
+    log_prints=False,
+    name="Crossmatch v2",
+    description="Collect candidate PGCs for records in a layer 0 table against layer 2 objects.",
+    validate_parameters=False,
+)
+def crossmatch_v2(params: dict[str, Any]) -> None:
+    run_crossmatch_v2(params)
+
+
 def run_submit_crossmatch(params: Mapping[str, Any]) -> None:
     log = _flow_logger()
     task = SubmitCrossmatchTask(log, params)
@@ -393,6 +410,7 @@ FLOWS_BY_NAME: dict[str, Flow] = {
     "layer2-orphan-cleanup": layer2_orphan_cleanup,
     "refresh-table-stats": refresh_table_stats,
     "crossmatch": crossmatch,
+    "crossmatch-v2": crossmatch_v2,
     "submit-crossmatch": submit_crossmatch,
 }
 
@@ -428,6 +446,7 @@ def build_deployments(
     for schema in catalog_schemas:
         deployments.append(_catalog_deployment(schema, environ, worker.work_pool_name, job_variables))
     deployments.append(_crossmatch_deployment(worker.work_pool_name, job_variables))
+    deployments.append(_crossmatch_v2_deployment(worker.work_pool_name, job_variables))
     deployments.append(_submit_crossmatch_deployment(worker.work_pool_name, job_variables))
     return deployments
 
@@ -442,6 +461,19 @@ def _crossmatch_deployment(work_pool_name: str, job_variables: dict[str, Any]) -
     deployment._parameter_openapi_schema = _openapi_for_params(spec.CrossmatchParams)  # noqa: SLF001
     if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
         raise RuntimeError("parameter schema for crossmatch is empty")
+    return deployment
+
+
+def _crossmatch_v2_deployment(work_pool_name: str, job_variables: dict[str, Any]) -> RunnerDeployment:
+    deployment = crossmatch_v2.to_deployment(
+        name="crossmatch-v2",
+        enforce_parameter_schema=True,
+        work_pool_name=work_pool_name,
+        job_variables=job_variables,
+    )
+    deployment._parameter_openapi_schema = _openapi_for_params(spec.CrossmatchV2Params)  # noqa: SLF001
+    if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
+        raise RuntimeError("parameter schema for crossmatch-v2 is empty")
     return deployment
 
 

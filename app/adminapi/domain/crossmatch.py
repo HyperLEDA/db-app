@@ -1,5 +1,5 @@
 import random
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from typing import final
 
@@ -19,12 +19,14 @@ from app.lib.crossmatch.matching import (
 from app.lib.crossmatch.models import MatchedRecord
 from app.lib.crossmatch.parameters import parameters_payload
 from app.lib.crossmatch.resolver import Resolver
+from app.lib.crossmatch.selection import SelectedRecord, select_inputs
 from app.lib.storage import enums, sql_row_filter
 from app.lib.web.errors import ConflictError, InternalError, NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
 
 _PREVIEW_RETURN_SIZE = 10
 _PREVIEW_SUBMIT_ROW_LIMIT = 20
+_PREVIEW_V2_ROW_LIMIT = 20
 
 
 def _append_crossmatch_rows(
@@ -79,6 +81,34 @@ def _statistics(matched: list[MatchedRecord], written: dict[str, list[int]]) -> 
     ]
 
 
+def _preview_v2_row(item: SelectedRecord) -> spec.PreviewCrossmatchV2Row:
+    return spec.PreviewCrossmatchV2Row(
+        record_id=item.record_id,
+        designation=item.designation,
+        ra=item.ra,
+        dec=item.dec,
+        candidates=item.candidates,
+        neighbors=[
+            spec.PreviewCrossmatchV2Neighbor(
+                pgc=n.pgc, ra=n.ra, dec=n.dec, distance_arcsec=round(n.distance_deg * 3600, 2), design=n.design
+            )
+            for n in item.neighbors
+        ],
+    )
+
+
+def _candidate_count_stats(selected: list[SelectedRecord]) -> list[spec.PreviewCrossmatchV2CandidateCountStat]:
+    total = len(selected)
+    counts = Counter(len(item.candidates) for item in selected)
+    return [
+        spec.PreviewCrossmatchV2CandidateCountStat(
+            candidate_count=candidate_count,
+            percent=round((100.0 * count / total) if total else 0.0, 1),
+        )
+        for candidate_count, count in sorted(counts.items())
+    ]
+
+
 @final
 class CrossmatchManager:
     def __init__(self, repo: repository.Repository, prefect: PrefectClient | None = None) -> None:
@@ -95,6 +125,19 @@ class CrossmatchManager:
         return spec.StartCrossmatchResponse(
             task_id=self._prefect.create_flow_run(
                 name="Crossmatch/crossmatch", parameters={"params": params.model_dump()}
+            )
+        )
+
+    def start_v2(self, request: spec.StartCrossmatchV2Request) -> spec.StartCrossmatchV2Response:
+        if self._prefect is None:
+            raise InternalError("prefect client is not configured")
+        try:
+            params = spec.CrossmatchV2Params.model_validate(request.params)
+        except pydantic.ValidationError as exc:
+            raise RuleValidationError(str(exc)) from exc
+        return spec.StartCrossmatchV2Response(
+            task_id=self._prefect.create_flow_run(
+                name="Crossmatch v2/crossmatch-v2", parameters={"params": params.model_dump()}
             )
         )
 
@@ -183,6 +226,58 @@ class CrossmatchManager:
             eligible_count=eligible,
             sample_count=len(matched),
             statistics=_statistics(matched, written),
+        )
+
+    def preview_v2(self, request: spec.PreviewCrossmatchV2Request) -> spec.PreviewCrossmatchV2Response:
+        pgc_column = request.pgc_column.strip() or None
+        if pgc_column is not None:
+            info = self._repo.get_table_metadata(layer0.RAWDATA_SCHEMA, request.table_name)
+            if not info.columns:
+                raise NotFoundError(entity_name="table", entity=request.table_name)
+            if pgc_column not in info.columns:
+                raise RuleValidationError(f"column {pgc_column} not found in {request.table_name}")
+        row_filter = sql_row_filter.row_filter_clause(request.row_filter)
+        try:
+            record_ids, eligible, total = self._repo.sample_crossmatch_records(
+                request.table_name, request.sample_size, row_filter
+            )
+        except RuntimeError as exc:
+            if "not in layer0.tables" not in str(exc):
+                raise
+            raise NotFoundError(entity_name="table", entity=request.table_name) from exc
+
+        radius_deg = (
+            request.radius_arcsec / 3600.0 if request.use_coordinates else max(request.radius_arcsec, 1.0) / 3600.0
+        )
+        inputs = self._repo.fetch_crossmatch_inputs(
+            request.table_name,
+            record_ids,
+            pgc_column,
+            radius_deg,
+            include_redshift=False,
+            include_nature=False,
+        )
+        selected = select_inputs(
+            inputs,
+            use_coordinates=request.use_coordinates,
+            use_names=request.use_names,
+            pgc_column=pgc_column,
+            radius_deg=radius_deg,
+            layer2_pgcs=self._repo.layer2_pgcs,
+        )
+        return spec.PreviewCrossmatchV2Response(
+            total_count=total,
+            eligible_count=eligible,
+            sample_count=len(selected),
+            candidate_count_stats=_candidate_count_stats(selected),
+            rows=[
+                _preview_v2_row(item)
+                for item in (
+                    random.sample(selected, _PREVIEW_V2_ROW_LIMIT)
+                    if len(selected) > _PREVIEW_V2_ROW_LIMIT
+                    else selected
+                )
+            ],
         )
 
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:

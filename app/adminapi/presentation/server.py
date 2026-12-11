@@ -99,6 +99,20 @@ class API:
         response = self.actions.preview_crossmatch(request)
         return server.APIOkResponse(data=response)
 
+    def start_crossmatch_v2(
+        self,
+        request: spec.StartCrossmatchV2Request,
+    ) -> server.APIOkResponse[spec.StartCrossmatchV2Response]:
+        response = self.actions.start_crossmatch_v2(request)
+        return server.APIOkResponse(data=response)
+
+    def preview_crossmatch_v2(
+        self,
+        request: spec.PreviewCrossmatchV2Request,
+    ) -> server.APIOkResponse[spec.PreviewCrossmatchV2Response]:
+        response = self.actions.preview_crossmatch_v2(request)
+        return server.APIOkResponse(data=response)
+
     def start_submit_crossmatch(
         self,
         request: spec.StartSubmitCrossmatchRequest,
@@ -448,6 +462,23 @@ For every column that has unit metadata in the database, the request must includ
                     "Cross-identify a random sample of records in a layer 0 table against layer 2 objects "
                     "without writing anything."
                 ),
+                requires_auth=True,
+            ),
+            server.Route(
+                "/v2/tasks/crossmatch",
+                http.HTTPMethod.POST,
+                api.start_crossmatch_v2,
+                "Start crossmatch selection v2",
+                """Start a task that collects candidate PGCs for records in a layer 0 table.""",
+                requires_auth=True,
+                audit_action=True,
+            ),
+            server.Route(
+                "/v2/tasks/crossmatch/preview",
+                http.HTTPMethod.POST,
+                api.preview_crossmatch_v2,
+                "Preview crossmatch selection v2",
+                ("Collect candidate PGCs for a random sample of records in a layer 0 table without writing anything."),
                 requires_auth=True,
             ),
             server.Route(
