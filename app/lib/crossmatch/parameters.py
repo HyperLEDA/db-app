@@ -10,7 +10,7 @@ PARAMETER_ORDER = (
     Parameter.NATURE,
 )
 _PREFERENCE = (Parameter.PGC, Parameter.NAME)
-_SIMILAR = {"G": {"ext", "?", "QSO"}, "ext": {"G", "?", "QSO"}}
+SIMILAR_TYPES = {"G": {"ext", "?", "QSO"}, "ext": {"G", "?", "QSO"}}
 
 
 def enabled_parameters(*, pgc_enabled: bool, redshift_enabled: bool, nature_enabled: bool) -> tuple[Parameter, ...]:
@@ -78,7 +78,7 @@ def evaluate_candidate(
         Parameter.NATURE: (
             record_type is not None
             and other_type is not None
-            and (record_type == other_type or other_type in _SIMILAR.get(record_type, set()))
+            and (record_type == other_type or other_type in SIMILAR_TYPES.get(record_type, set()))
         ),
     }
     return {name: values[name] for name in parameter_names}

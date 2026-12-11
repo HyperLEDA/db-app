@@ -81,11 +81,27 @@ class Actions(interface.Actions):
     def preview_crossmatch(self, r: spec.PreviewCrossmatchRequest) -> spec.PreviewCrossmatchResponse:
         return self.crossmatch_manager.preview(r)
 
+    def start_crossmatch_v2(self, r: spec.StartCrossmatchV2Request) -> spec.StartCrossmatchV2Response:
+        return self.crossmatch_manager.start_v2(r)
+
+    def preview_crossmatch_v2(self, r: spec.PreviewCrossmatchV2Request) -> spec.PreviewCrossmatchV2Response:
+        return self.crossmatch_manager.preview_v2(r)
+
     def start_submit_crossmatch(self, r: spec.StartSubmitCrossmatchRequest) -> spec.StartSubmitCrossmatchResponse:
         return self.crossmatch_manager.start_submit(r)
 
     def preview_submit_crossmatch(self, r: spec.PreviewSubmitCrossmatchRequest) -> spec.PreviewSubmitCrossmatchResponse:
         return self.crossmatch_manager.preview_submit(r)
+
+    def start_submit_crossmatch_v2(
+        self, r: spec.StartSubmitCrossmatchV2Request
+    ) -> spec.StartSubmitCrossmatchV2Response:
+        return self.crossmatch_manager.start_submit_v2(r)
+
+    def preview_submit_crossmatch_v2(
+        self, r: spec.PreviewSubmitCrossmatchV2Request
+    ) -> spec.PreviewSubmitCrossmatchV2Response:
+        return self.crossmatch_manager.preview_submit_v2(r)
 
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
         return self.crossmatch_manager.set_crossmatch_results(r)
