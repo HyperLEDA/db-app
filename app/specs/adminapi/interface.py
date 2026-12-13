@@ -278,11 +278,11 @@ class PreviewSelectCrossmatchRequest(SelectCrossmatchMatchOptions):
     sample_size: int = pydantic.Field(default=1000, ge=1, le=500_000, description="Records sampled for preview")
 
 
-class PreviewSelectCrossmatchNeighbor(pydantic.BaseModel):
+class PreviewSelectCrossmatchCandidate(pydantic.BaseModel):
     pgc: int
-    ra: float
-    dec: float
-    distance_arcsec: float
+    ra: float | None = None
+    dec: float | None = None
+    distance_arcsec: float | None = None
     design: str | None = None
 
 
@@ -291,8 +291,7 @@ class PreviewSelectCrossmatchRow(pydantic.BaseModel):
     designation: str | None = None
     ra: float | None = None
     dec: float | None = None
-    candidates: list[int]
-    neighbors: list[PreviewSelectCrossmatchNeighbor]
+    candidates: list[PreviewSelectCrossmatchCandidate]
 
 
 class PreviewSelectCrossmatchCandidateCountStat(pydantic.BaseModel):
@@ -405,7 +404,7 @@ class PreviewSubmitCrossmatchV2Request(SubmitCrossmatchV2Selection):
     )
 
 
-class PreviewSubmitCrossmatchV2Neighbor(pydantic.BaseModel):
+class PreviewSubmitCrossmatchV2Candidate(pydantic.BaseModel):
     pgc: int
     ra: float | None = None
     dec: float | None = None
@@ -417,13 +416,12 @@ class PreviewSubmitCrossmatchV2Row(pydantic.BaseModel):
     record_id: str
     outcome: str
     pgc: int | None = None
-    candidates: list[int]
+    candidates: list[PreviewSubmitCrossmatchV2Candidate] = pydantic.Field(default_factory=list)
     surviving_pgcs: list[int]
     rules: dict[str, bool] | None = None
     designation: str | None = None
     ra: float | None = None
     dec: float | None = None
-    neighbors: list[PreviewSubmitCrossmatchV2Neighbor] = pydantic.Field(default_factory=list)
 
 
 class PreviewSubmitCrossmatchV2Response(pydantic.BaseModel):

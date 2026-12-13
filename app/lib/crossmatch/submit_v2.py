@@ -282,19 +282,17 @@ def preview_rows(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decisi
     rows: list[dict[str, Any]] = []
     for decision in decisions:
         sky = sky_by_record.get(decision.record_id, {})
-        neighbors = sky.get("neighbors", [])
         rows.append(
             {
                 "record_id": decision.record_id,
                 "outcome": decision.outcome,
                 "pgc": decision.pgc,
-                "candidates": [neighbor["pgc"] for neighbor in neighbors],
+                "candidates": sky.get("neighbors", []),
                 "surviving_pgcs": decision.surviving_pgcs,
                 "rules": decision.rules,
                 "designation": sky.get("designation"),
                 "ra": sky.get("ra"),
                 "dec": sky.get("dec"),
-                "neighbors": neighbors,
             }
         )
     return rows

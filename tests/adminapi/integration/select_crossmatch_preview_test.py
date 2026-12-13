@@ -21,8 +21,8 @@ def test_preview_select_crossmatch_does_not_write(pg_storage: PostgresTestStorag
     assert (response.total_count, response.eligible_count, response.sample_count) == (2, 2, 2)
     assert by_count == {0: 50.0, 1: 50.0}
     by_id = {row.record_id: row for row in response.rows}
-    assert by_id["near"].candidates == [100]
-    assert by_id["near"].neighbors[0].pgc == 100
+    assert [c.pgc for c in by_id["near"].candidates] == [100]
+    assert by_id["near"].candidates[0].distance_arcsec is not None
     assert by_id["far"].candidates == []
     assert storage.query("SELECT record_id FROM layer0.crossmatch_candidates") == []
     assert storage.query("SELECT record_id FROM layer0.crossmatch") == []

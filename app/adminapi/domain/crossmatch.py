@@ -83,18 +83,28 @@ def _statistics(matched: list[MatchedRecord], written: dict[str, list[int]]) -> 
 
 
 def _preview_v2_row(item: SelectedRecord) -> spec.PreviewSelectCrossmatchRow:
+    neighbor_by_pgc = {n.pgc: n for n in item.neighbors}
+    candidates: list[spec.PreviewSelectCrossmatchCandidate] = []
+    for pgc in item.candidates:
+        neighbor = neighbor_by_pgc.get(pgc)
+        if neighbor is None:
+            candidates.append(spec.PreviewSelectCrossmatchCandidate(pgc=pgc))
+            continue
+        candidates.append(
+            spec.PreviewSelectCrossmatchCandidate(
+                pgc=pgc,
+                ra=neighbor.ra,
+                dec=neighbor.dec,
+                distance_arcsec=round(neighbor.distance_deg * 3600, 2),
+                design=neighbor.design,
+            )
+        )
     return spec.PreviewSelectCrossmatchRow(
         record_id=item.record_id,
         designation=item.designation,
         ra=item.ra,
         dec=item.dec,
-        candidates=item.candidates,
-        neighbors=[
-            spec.PreviewSelectCrossmatchNeighbor(
-                pgc=n.pgc, ra=n.ra, dec=n.dec, distance_arcsec=round(n.distance_deg * 3600, 2), design=n.design
-            )
-            for n in item.neighbors
-        ],
+        candidates=candidates,
     )
 
 

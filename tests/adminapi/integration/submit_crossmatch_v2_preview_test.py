@@ -66,23 +66,21 @@ def test_preview_submit_crossmatch_v2_does_not_write(pg_storage: PostgresTestSto
     assert by_id[new_id].surviving_pgcs == []
     assert by_id[new_id].ra == 10.0
     assert by_id[new_id].dec == 20.0
-    assert by_id[new_id].neighbors == []
     assert by_id[existing_id].outcome == "existing"
     assert by_id[existing_id].pgc == 7
-    assert by_id[existing_id].candidates == [7]
+    assert [c.pgc for c in by_id[existing_id].candidates] == [7]
     assert by_id[existing_id].surviving_pgcs == [7]
     assert by_id[existing_id].designation == "OBJ-EXISTING"
     assert by_id[existing_id].ra == 10.0
     assert by_id[existing_id].dec == 20.0
-    assert len(by_id[existing_id].neighbors) == 1
-    neighbor = by_id[existing_id].neighbors[0]
-    assert neighbor.pgc == 7
-    assert neighbor.design == "NGC 7"
-    assert neighbor.ra == 10.001
-    assert neighbor.dec == 20.0
-    assert neighbor.distance_arcsec is not None
-    assert neighbor.distance_arcsec > 0
-    assert by_id[new_id].neighbors == []
+    assert len(by_id[existing_id].candidates) == 1
+    candidate = by_id[existing_id].candidates[0]
+    assert candidate.pgc == 7
+    assert candidate.design == "NGC 7"
+    assert candidate.ra == 10.001
+    assert candidate.dec == 20.0
+    assert candidate.distance_arcsec is not None
+    assert candidate.distance_arcsec > 0
     assert multi_id not in by_id
     assert storage.query_one("SELECT pgc FROM layer0.records WHERE id = %s", params=[new_id])["pgc"] is None
     assert storage.query_one("SELECT COUNT(*)::int AS cnt FROM layer0.crossmatch_candidates")["cnt"] == 4

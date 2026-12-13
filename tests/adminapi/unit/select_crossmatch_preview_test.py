@@ -51,9 +51,10 @@ def test_preview_select_crossmatch_candidate_stats() -> None:
     by_count = {stat.candidate_count: stat.percent for stat in response.candidate_count_stats}
     assert by_count == {0: 33.3, 1: 33.3, 2: 33.3}
     by_id = {row.record_id: row for row in response.rows}
-    assert by_id["near"].candidates == [100]
+    assert [c.pgc for c in by_id["near"].candidates] == [100]
+    assert by_id["near"].candidates[0].distance_arcsec is not None
     assert by_id["far"].candidates == []
-    assert set(by_id["hit"].candidates) == {200, 201}
+    assert {c.pgc for c in by_id["hit"].candidates} == {200, 201}
     repo.fetch_crossmatch_inputs.assert_called_once_with(
         "raw", ["near", "far", "hit"], None, 30 / 3600, include_redshift=False, include_nature=False
     )
