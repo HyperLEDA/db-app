@@ -23,22 +23,18 @@ def _row(
         "ra": ra,
         "dec": dec,
         "design": design,
-        "cz": None,
-        "type_name": None,
         "same_name_pgcs": same_name_pgcs,
         "neighbor_pgcs": neighbors or None,
         "neighbor_ras": [ra] * len(neighbors),
         "neighbor_decs": [dec] * len(neighbors),
         "neighbor_designs": [design] * len(neighbors),
-        "neighbor_types": [None] * len(neighbors),
-        "neighbor_czs": [None] * len(neighbors),
     }
 
 
 def test_preview_select_crossmatch_candidate_stats() -> None:
     repo = mock.Mock()
     repo.sample_crossmatch_records.return_value = (["near", "far", "hit"], 8, 8)
-    repo.fetch_crossmatch_inputs.return_value = [
+    repo.fetch_select_crossmatch_inputs.return_value = [
         _row("near", 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[100]),
         _row("far", 180.0, 0.0),
         _row("hit", 11.0, 21.0, pgcs=[200, 201]),
@@ -55,8 +51,8 @@ def test_preview_select_crossmatch_candidate_stats() -> None:
     assert by_id["near"].candidates[0].distance_arcsec is not None
     assert by_id["far"].candidates == []
     assert {c.pgc for c in by_id["hit"].candidates} == {200, 201}
-    repo.fetch_crossmatch_inputs.assert_called_once_with(
-        "raw", ["near", "far", "hit"], None, 30 / 3600, include_redshift=False, include_nature=False
+    repo.fetch_select_crossmatch_inputs.assert_called_once_with(
+        "raw", ["near", "far", "hit"], None, 30 / 3600, use_coordinates=True, use_names=False
     )
 
 

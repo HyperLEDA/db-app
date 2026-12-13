@@ -3,7 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from app.lib.crossmatch.matching import angular_distance_deg, group_inputs
+from app.lib.crossmatch.matching import angular_distance_deg
 from app.lib.crossmatch.models import Neighbor
 from app.lib.storage import postgres
 
@@ -47,29 +47,36 @@ def select_inputs(
             for pgc in row["same_name_pgcs"] or []:
                 same_name_pgcs_by_record[str(row["id"])].add(int(pgc))
 
-    by_record = group_inputs(inputs)
+    by_record: dict[str, Mapping[str, Any]] = {}
+    for row in inputs:
+        by_record[str(row["id"])] = row
+
     selected: list[SelectedRecord] = []
-    for record_id, rec_data in by_record.items():
-        new_ra, new_dec = rec_data["new_ra"], rec_data["new_dec"]
+    for record_id, row in by_record.items():
+        new_ra, new_dec = row["ra"], row["dec"]
         neighbors: list[Neighbor] = []
         candidates: set[int] = set()
 
-        if use_coordinates and new_ra is not None and new_dec is not None:
-            for existing_ra, existing_dec, pgc, design, redshift, type_name in rec_data["candidates"]:
+        if use_coordinates and new_ra is not None and new_dec is not None and row["neighbor_pgcs"]:
+            for pgc, existing_ra, existing_dec, design in zip(
+                row["neighbor_pgcs"],
+                row["neighbor_ras"],
+                row["neighbor_decs"],
+                row["neighbor_designs"],
+                strict=True,
+            ):
                 dist = angular_distance_deg(float(new_ra), float(new_dec), float(existing_ra), float(existing_dec))
                 if dist <= radius_deg:
                     neighbors.append(
                         Neighbor(
-                            pgc=pgc,
+                            pgc=int(pgc),
                             ra=float(existing_ra),
                             dec=float(existing_dec),
                             distance_deg=dist,
                             design=design,
-                            redshift=redshift,
-                            type_name=type_name,
                         )
                     )
-                    candidates.add(pgc)
+                    candidates.add(int(pgc))
 
         if use_names:
             candidates.update(same_name_pgcs_by_record.get(record_id, ()))
@@ -82,7 +89,7 @@ def select_inputs(
             SelectedRecord(
                 record_id=record_id,
                 candidates=sorted(candidates),
-                designation=rec_data["new_design"],
+                designation=row["design"],
                 ra=float(new_ra) if new_ra is not None else None,
                 dec=float(new_dec) if new_dec is not None else None,
                 neighbors=neighbors,

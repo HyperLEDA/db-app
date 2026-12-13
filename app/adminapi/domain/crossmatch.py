@@ -360,13 +360,13 @@ class CrossmatchManager:
         radius_deg = (
             request.radius_arcsec / 3600.0 if request.use_coordinates else max(request.radius_arcsec, 1.0) / 3600.0
         )
-        inputs = self._repo.fetch_crossmatch_inputs(
+        inputs = self._repo.fetch_select_crossmatch_inputs(
             request.table_name,
             record_ids,
             pgc_column,
             radius_deg,
-            include_redshift=False,
-            include_nature=False,
+            use_coordinates=request.use_coordinates,
+            use_names=request.use_names,
         )
         selected = select_inputs(
             inputs,

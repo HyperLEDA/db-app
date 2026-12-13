@@ -21,15 +21,11 @@ def _row(
         "ra": ra,
         "dec": dec,
         "design": design,
-        "cz": None,
-        "type_name": None,
         "same_name_pgcs": same_name_pgcs,
         "neighbor_pgcs": neighbors or None,
         "neighbor_ras": [ra] * len(neighbors),
         "neighbor_decs": [dec] * len(neighbors),
         "neighbor_designs": [design] * len(neighbors),
-        "neighbor_types": [None] * len(neighbors),
-        "neighbor_czs": [None] * len(neighbors),
     }
 
 

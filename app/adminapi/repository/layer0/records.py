@@ -249,6 +249,32 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
+        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+
+    def fetch_select_crossmatch_inputs(
+        self,
+        table_name: str,
+        record_ids: list[str],
+        pgc_column: str | None,
+        radius_deg: float,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> list[dict[str, Any]]:
+        if not record_ids:
+            return []
+        bulk = len(record_ids) > crossmatch_query.BULK_THRESHOLD
+        query = crossmatch_query.select_crossmatch_input(
+            crossmatch_query.id_records(table_name, pgc_column),
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+            bulk=bulk,
+        )
+        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+
+    def _fetch_crossmatch_input_rows(
+        self, query: sql.Composable, record_ids: list[str], radius_deg: float, *, bulk: bool
+    ) -> list[dict[str, Any]]:
         if bulk or len(record_ids) < _CROSSMATCH_INPUT_MIN_CHUNK * 2:
             return self._fetch_crossmatch_inputs(query, record_ids, radius_deg, bulk=bulk)
 

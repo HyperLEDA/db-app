@@ -1461,6 +1461,42 @@ class Repository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
+        with self._crossmatch_cursor("crossmatch_input", query, table_id, radius_deg, bulk=bulk) as source:
+            yield source
+
+    @contextlib.contextmanager
+    def select_crossmatch_source(
+        self,
+        table_id: int,
+        table_name: str,
+        row_filter: sql.Composable | None,
+        pgc_column: str | None,
+        radius_deg: float,
+        record_count: int,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> Generator[CrossmatchSource]:
+        bulk = record_count > crossmatch_query.BULK_THRESHOLD
+        query = crossmatch_query.select_crossmatch_input(
+            crossmatch_query.table_records(table_name, row_filter, pgc_column),
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+            bulk=bulk,
+        )
+        with self._crossmatch_cursor("select_crossmatch_input", query, table_id, radius_deg, bulk=bulk) as source:
+            yield source
+
+    @contextlib.contextmanager
+    def _crossmatch_cursor(
+        self,
+        name: str,
+        query: sql.Composable,
+        table_id: int,
+        radius_deg: float,
+        *,
+        bulk: bool,
+    ) -> Generator[CrossmatchSource]:
         with self._storage.get_pool().connection() as conn:
             # Index lookups by record_id are random disk reads; hash joins over sequential scans are far cheaper
             # for whole tables. WITH HOLD materializes the result at commit so no snapshot is held while batching.
@@ -1471,7 +1507,7 @@ class Repository(postgres.TransactionalPGRepository):
                 conn.execute("SET LOCAL jit = off")
                 # RA above 180 deg is valid but makes PostGIS emit a NOTICE per row when casting to geography.
                 conn.execute("SET LOCAL client_min_messages = warning")
-                cursor = conn.cursor("crossmatch_input", withhold=True)
+                cursor = conn.cursor(name, withhold=True)
                 cursor.execute(query, {"table_id": table_id, "radius": radius_deg})
             try:
                 yield CrossmatchSource(cursor)

@@ -183,6 +183,25 @@ class Repository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
         )
 
+    def fetch_select_crossmatch_inputs(
+        self,
+        table_name: str,
+        record_ids: list[str],
+        pgc_column: str | None,
+        radius_deg: float,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> list[dict[str, Any]]:
+        return self._layer0_records.fetch_select_crossmatch_inputs(
+            table_name,
+            record_ids,
+            pgc_column,
+            radius_deg,
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+        )
+
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
         return self._layer0_records.layer2_pgcs(pgcs)
 

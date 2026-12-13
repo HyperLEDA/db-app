@@ -48,15 +48,15 @@ def run(
         return table
 
     try:
-        with repo.crossmatch_source(
+        with repo.select_crossmatch_source(
             table_id,
             params.table_name,
             row_filter,
             pgc_column,
             radius_deg,
             total_records,
-            include_redshift=False,
-            include_nature=False,
+            use_coordinates=params.use_coordinates,
+            use_names=params.use_names,
         ) as source:
             while inputs := source.fetch(params.batch_size):
                 batch_started = time.perf_counter()
