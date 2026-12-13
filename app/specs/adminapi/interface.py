@@ -417,7 +417,6 @@ class PreviewSubmitCrossmatchV2Row(pydantic.BaseModel):
     outcome: str
     pgc: int | None = None
     candidates: list[PreviewSubmitCrossmatchV2Candidate] = pydantic.Field(default_factory=list)
-    surviving_pgcs: list[int]
     rules: dict[str, bool] | None = None
     designation: str | None = None
     ra: float | None = None

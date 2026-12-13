@@ -64,7 +64,6 @@ class SubmitV2Decision:
     outcome: Outcome
     pgc: int | None
     candidates: list[int]
-    surviving_pgcs: list[int]
     rules: dict[str, bool] | None
 
 
@@ -117,7 +116,6 @@ def decide_records(
                     outcome="manual",
                     pgc=pgc,
                     candidates=candidates_by_record.get(record_id, []),
-                    surviving_pgcs=[] if pgc is None else [pgc],
                     rules=None,
                 )
             )
@@ -144,7 +142,6 @@ def decide_records(
                 outcome=auto_outcome,
                 pgc=pgc,
                 candidates=initial,
-                surviving_pgcs=surviving,
                 rules=crossmatch_rules.rule_pass_for_survivor(batch, pgc, record_id, per_rule),
             )
         )
@@ -288,7 +285,6 @@ def preview_rows(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decisi
                 "outcome": decision.outcome,
                 "pgc": decision.pgc,
                 "candidates": sky.get("neighbors", []),
-                "surviving_pgcs": decision.surviving_pgcs,
                 "rules": decision.rules,
                 "designation": sky.get("designation"),
                 "ra": sky.get("ra"),

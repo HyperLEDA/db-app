@@ -63,13 +63,11 @@ def test_preview_submit_crossmatch_v2_does_not_write(pg_storage: PostgresTestSto
     by_id = {row.record_id: row for row in response.rows}
     assert by_id[new_id].outcome == "new"
     assert by_id[new_id].candidates == []
-    assert by_id[new_id].surviving_pgcs == []
     assert by_id[new_id].ra == 10.0
     assert by_id[new_id].dec == 20.0
     assert by_id[existing_id].outcome == "existing"
     assert by_id[existing_id].pgc == 7
     assert [c.pgc for c in by_id[existing_id].candidates] == [7]
-    assert by_id[existing_id].surviving_pgcs == [7]
     assert by_id[existing_id].designation == "OBJ-EXISTING"
     assert by_id[existing_id].ra == 10.0
     assert by_id[existing_id].dec == 20.0
