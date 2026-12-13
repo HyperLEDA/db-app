@@ -1542,29 +1542,37 @@ class Repository(postgres.TransactionalPGRepository):
         with self._storage.get_connection().transaction():
             return crossmatch_submit.submit_plan_batch(self._storage, table_id, start, stop)
 
-    @contextlib.contextmanager
-    def submit_crossmatch_v2_plan(
-        self, selection: crossmatch_submit_v2.SubmitV2Selection, batch_size: int
-    ) -> Generator[tuple[int, int]]:
-        with self._storage.get_pool().connection() as conn:
-            self._storage.set_thread_conn(conn)
-            try:
-                conn.execute("SET jit = off")
-                with conn.transaction():
-                    table_id = layer0.require_table_id(self._storage, selection.table_name)
-                    conn.execute("SET LOCAL enable_nestloop = off")
-                    total = crossmatch_submit_v2.create_submit_plan(self._storage, table_id, selection, batch_size)
-                yield table_id, total
-            finally:
-                try:
-                    crossmatch_submit_v2.drop_submit_plan(self._storage)
-                    conn.execute("RESET jit")
-                finally:
-                    self._storage.set_thread_conn(None)
+    def submit_crossmatch_v2_table(self, selection: crossmatch_submit_v2.SubmitV2Selection) -> tuple[int, int]:
+        table_id = layer0.require_table_id(self._storage, selection.table_name)
+        total = crossmatch_submit_v2.count_eligible_record_ids(self._storage, table_id, selection)
+        return table_id, total
 
-    def submit_crossmatch_v2_batch(self, table_id: int, start: int, stop: int) -> tuple[int, int]:
-        with self._storage.get_connection().transaction():
-            return crossmatch_submit_v2.submit_plan_batch(self._storage, table_id, start, stop)
+    @contextlib.contextmanager
+    def submit_crossmatch_v2_source(
+        self,
+        table_id: int,
+        selection: crossmatch_submit_v2.SubmitV2Selection,
+        record_count: int,
+    ) -> Generator[crossmatch_submit_v2.SubmitV2Source]:
+        bulk = record_count > crossmatch_query.BULK_THRESHOLD
+        with crossmatch_submit_v2.stream_table_pairs(self._storage, table_id, selection, bulk=bulk) as source:
+            yield source
+
+    def write_submit_crossmatch_v2_batch(
+        self,
+        table_id: int,
+        new_ids: Sequence[str],
+        existing_pairs: Sequence[tuple[str, int]],
+    ) -> tuple[int, int]:
+        if not new_ids and not existing_pairs:
+            return 0, 0
+        with self.with_tx():
+            new_count, existing_count = crossmatch_submit_v2.write_submitted_batch(
+                self._storage, new_ids, existing_pairs
+            )
+            if new_count + existing_count > 0:
+                layer0.touch_tables(self._storage, [table_id])
+            return new_count, existing_count
 
     @contextlib.contextmanager
     def submit_crossmatch_manual_plan(
