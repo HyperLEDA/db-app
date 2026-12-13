@@ -27,7 +27,7 @@ from app.lib.web.errors import ConflictError, InternalError, NotFoundError, Rule
 from app.specs import adminapi as spec
 
 _PREVIEW_RETURN_SIZE = 10
-_PREVIEW_SUBMIT_ROW_LIMIT = 20
+_PREVIEW_SUBMIT_ROW_LIMIT = 100
 _PREVIEW_V2_ROW_LIMIT = 20
 
 
