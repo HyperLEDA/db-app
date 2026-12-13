@@ -181,6 +181,15 @@ start-prefect:
 	uv run prefect server start
 
 start-tasks:
+	PREFECT_API_URL=http://127.0.0.1:4200/api \
+	STORAGE_ENDPOINT=localhost \
+	STORAGE_PASSWORD=password \
+	TASKS_DOCKER_HOST=host.docker.internal \
+	TASKS_WORK_POOL_NAME=leda-docker \
+	TASKS_IMAGE=$${TASKS_IMAGE:-db-app-tasks:local} \
+	TASKS_WORK_POOL_CONCURRENCY=1 \
+	TASKS_DOCKER_NETWORK=bridge \
+	TASKS_DOCKER_CONTAINER_PREFIX=tasks-local \
 	uv run tasks
 
 cleanup:

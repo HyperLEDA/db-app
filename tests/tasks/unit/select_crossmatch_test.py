@@ -33,12 +33,12 @@ def _row(
     }
 
 
-def test_crossmatch_v2_params_require_channel() -> None:
+def test_select_crossmatch_params_require_channel() -> None:
     with pytest.raises(Exception):
-        spec.CrossmatchV2Params.model_validate({"table_name": "raw"})
+        spec.SelectCrossmatchParams.model_validate({"table_name": "raw"})
     with pytest.raises(Exception):
-        spec.CrossmatchV2Params.model_validate({"table_name": "raw", "use_coordinates": True, "radius_arcsec": 0})
-    params = spec.CrossmatchV2Params.model_validate({"table_name": "raw", "use_names": True, "radius_arcsec": 0})
+        spec.SelectCrossmatchParams.model_validate({"table_name": "raw", "use_coordinates": True, "radius_arcsec": 0})
+    params = spec.SelectCrossmatchParams.model_validate({"table_name": "raw", "use_names": True, "radius_arcsec": 0})
     assert params.use_names is True
 
 

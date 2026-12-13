@@ -20,7 +20,7 @@ from app.lib import formula, structlog_config, tracing
 from app.specs import adminapi as spec
 from app.tasks import interface, structured_upload
 from app.tasks.crossmatch.task import CrossmatchTask
-from app.tasks.crossmatch_v2.task import CrossmatchV2Task
+from app.tasks.select_crossmatch.task import SelectCrossmatchTask
 from app.tasks.submit_crossmatch.task import SubmitCrossmatchTask
 from app.tasks.submit_crossmatch_v2.task import SubmitCrossmatchV2Task
 
@@ -94,6 +94,12 @@ def deployment_job_variables(
         for key, value in env.items()
         if key in {"PREFECT_API_URL", "LOG_LEVEL"} or key.startswith(("STORAGE_", "FIELDAPI_", "TRACING_"))
     }
+    docker_host = env.get("TASKS_DOCKER_HOST", "").strip()
+    if docker_host:
+        job_env = {
+            key: value.replace("localhost", docker_host).replace("127.0.0.1", docker_host)
+            for key, value in job_env.items()
+        }
     return {
         "image": worker.image,
         "name": f"{worker.docker_container_prefix}-{{{{ ctx.flow_run.name }}}}",
@@ -343,20 +349,20 @@ def crossmatch(params: dict[str, Any]) -> None:
     run_crossmatch(params)
 
 
-def run_crossmatch_v2(params: Mapping[str, Any]) -> None:
+def run_select_crossmatch(params: Mapping[str, Any]) -> None:
     log = _flow_logger()
-    task = CrossmatchV2Task(log, params)
-    _execute_task(task, "tasks.crossmatch_v2", {"task.table_name": str(params.get("table_name", ""))})
+    task = SelectCrossmatchTask(log, params)
+    _execute_task(task, "tasks.select_crossmatch", {"task.table_name": str(params.get("table_name", ""))})
 
 
 @flow(
     log_prints=False,
-    name="Crossmatch v2",
+    name="Select crossmatch",
     description="Collect candidate PGCs for records in a layer 0 table against layer 2 objects.",
     validate_parameters=False,
 )
-def crossmatch_v2(params: dict[str, Any]) -> None:
-    run_crossmatch_v2(params)
+def select_crossmatch(params: dict[str, Any]) -> None:
+    run_select_crossmatch(params)
 
 
 def run_submit_crossmatch(params: Mapping[str, Any]) -> None:
@@ -427,7 +433,7 @@ FLOWS_BY_NAME: dict[str, Flow] = {
     "layer2-orphan-cleanup": layer2_orphan_cleanup,
     "refresh-table-stats": refresh_table_stats,
     "crossmatch": crossmatch,
-    "crossmatch-v2": crossmatch_v2,
+    "select-crossmatch": select_crossmatch,
     "submit-crossmatch": submit_crossmatch,
     "submit-crossmatch-v2": submit_crossmatch_v2,
 }
@@ -464,7 +470,7 @@ def build_deployments(
     for schema in catalog_schemas:
         deployments.append(_catalog_deployment(schema, environ, worker.work_pool_name, job_variables))
     deployments.append(_crossmatch_deployment(worker.work_pool_name, job_variables))
-    deployments.append(_crossmatch_v2_deployment(worker.work_pool_name, job_variables))
+    deployments.append(_select_crossmatch_deployment(worker.work_pool_name, job_variables))
     deployments.append(_submit_crossmatch_deployment(worker.work_pool_name, job_variables))
     deployments.append(_submit_crossmatch_v2_deployment(worker.work_pool_name, job_variables))
     return deployments
@@ -483,16 +489,16 @@ def _crossmatch_deployment(work_pool_name: str, job_variables: dict[str, Any]) -
     return deployment
 
 
-def _crossmatch_v2_deployment(work_pool_name: str, job_variables: dict[str, Any]) -> RunnerDeployment:
-    deployment = crossmatch_v2.to_deployment(
-        name="crossmatch-v2",
+def _select_crossmatch_deployment(work_pool_name: str, job_variables: dict[str, Any]) -> RunnerDeployment:
+    deployment = select_crossmatch.to_deployment(
+        name="select-crossmatch",
         enforce_parameter_schema=True,
         work_pool_name=work_pool_name,
         job_variables=job_variables,
     )
-    deployment._parameter_openapi_schema = _openapi_for_params(spec.CrossmatchV2Params)  # noqa: SLF001
+    deployment._parameter_openapi_schema = _openapi_for_params(spec.SelectCrossmatchParams)  # noqa: SLF001
     if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
-        raise RuntimeError("parameter schema for crossmatch-v2 is empty")
+        raise RuntimeError("parameter schema for select-crossmatch is empty")
     return deployment
 
 

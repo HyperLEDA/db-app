@@ -10,12 +10,12 @@ from tests.lib.postgres import PostgresTestStorage
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
 
 
-def test_preview_crossmatch_v2_does_not_write(pg_storage: PostgresTestStorage) -> None:
+def test_preview_select_crossmatch_does_not_write(pg_storage: PostgresTestStorage) -> None:
     storage = pg_storage.get_storage()
     table_name = "xmatch_v2_preview"
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
     response = CrossmatchManager(repository.Repository(storage, structlog.get_logger())).preview_v2(
-        adminapi.PreviewCrossmatchV2Request(table_name=table_name, use_coordinates=True, radius_arcsec=30)
+        adminapi.PreviewSelectCrossmatchRequest(table_name=table_name, use_coordinates=True, radius_arcsec=30)
     )
     by_count = {stat.candidate_count: stat.percent for stat in response.candidate_count_stats}
     assert (response.total_count, response.eligible_count, response.sample_count) == (2, 2, 2)

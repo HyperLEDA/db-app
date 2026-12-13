@@ -5,14 +5,14 @@ import pytest
 import structlog
 
 from app import tasks
-from app.tasks.crossmatch_v2.task import CrossmatchV2Task
+from app.tasks.select_crossmatch.task import SelectCrossmatchTask
 from tests.lib import layer_seed
 from tests.lib.postgres import PostgresTestStorage
 
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
 
 
-def _run_crossmatch_v2(
+def _run_select_crossmatch(
     pg_storage: PostgresTestStorage,
     monkeypatch: pytest.MonkeyPatch,
     table_name: str,
@@ -30,7 +30,7 @@ def _run_crossmatch_v2(
     monkeypatch.setattr("prefect.artifacts.create_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.update_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.create_table_artifact", create_table)
-    task = CrossmatchV2Task(
+    task = SelectCrossmatchTask(
         structlog.get_logger(),
         {
             "table_name": table_name,
@@ -48,10 +48,10 @@ def _run_crossmatch_v2(
     return tables
 
 
-def test_crossmatch_v2_writes_candidates(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_select_crossmatch_writes_candidates(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
     table_name = "xmatch_v2_write"
     layer_seed.seed_crossmatch_preview_table(pg_storage.storage, table_name)
-    tables = _run_crossmatch_v2(pg_storage, monkeypatch, table_name, radius_arcsec=30.0)
+    tables = _run_select_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=30.0)
     stored = pg_storage.storage.query(
         "SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id, pgc NULLS FIRST"
     )
@@ -62,13 +62,15 @@ def test_crossmatch_v2_writes_candidates(pg_storage: PostgresTestStorage, monkey
     ]
 
 
-def test_crossmatch_v2_rerun_replaces_rows(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_select_crossmatch_rerun_replaces_rows(
+    pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
     storage = pg_storage.storage
     table_name = "xmatch_v2_replace"
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
-    _run_crossmatch_v2(pg_storage, monkeypatch, table_name, radius_arcsec=30.0)
+    _run_select_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=30.0)
     first = storage.query("SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id, pgc NULLS FIRST")
-    _run_crossmatch_v2(
+    _run_select_crossmatch(
         pg_storage,
         monkeypatch,
         table_name,
@@ -89,7 +91,7 @@ def test_crossmatch_v2_rerun_replaces_rows(pg_storage: PostgresTestStorage, monk
     ]
 
 
-def test_crossmatch_v2_names_channel(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_select_crossmatch_names_channel(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
     storage = pg_storage.storage
     table_name = "xmatch_v2_names"
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
@@ -97,7 +99,7 @@ def test_crossmatch_v2_names_channel(pg_storage: PostgresTestStorage, monkeypatc
         "INSERT INTO designation.data (record_id, design) VALUES (%s, %s)",
         params=["far", "NGC 1"],
     )
-    _run_crossmatch_v2(
+    _run_select_crossmatch(
         pg_storage,
         monkeypatch,
         table_name,

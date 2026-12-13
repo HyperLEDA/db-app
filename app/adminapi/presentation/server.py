@@ -99,18 +99,18 @@ class API:
         response = self.actions.preview_crossmatch(request)
         return server.APIOkResponse(data=response)
 
-    def start_crossmatch_v2(
+    def start_select_crossmatch(
         self,
-        request: spec.StartCrossmatchV2Request,
-    ) -> server.APIOkResponse[spec.StartCrossmatchV2Response]:
-        response = self.actions.start_crossmatch_v2(request)
+        request: spec.StartSelectCrossmatchRequest,
+    ) -> server.APIOkResponse[spec.StartSelectCrossmatchResponse]:
+        response = self.actions.start_select_crossmatch(request)
         return server.APIOkResponse(data=response)
 
-    def preview_crossmatch_v2(
+    def preview_select_crossmatch(
         self,
-        request: spec.PreviewCrossmatchV2Request,
-    ) -> server.APIOkResponse[spec.PreviewCrossmatchV2Response]:
-        response = self.actions.preview_crossmatch_v2(request)
+        request: spec.PreviewSelectCrossmatchRequest,
+    ) -> server.APIOkResponse[spec.PreviewSelectCrossmatchResponse]:
+        response = self.actions.preview_select_crossmatch(request)
         return server.APIOkResponse(data=response)
 
     def start_submit_crossmatch(
@@ -479,19 +479,19 @@ For every column that has unit metadata in the database, the request must includ
                 requires_auth=True,
             ),
             server.Route(
-                "/v2/tasks/crossmatch",
+                "/v1/tasks/select-crossmatch",
                 http.HTTPMethod.POST,
-                api.start_crossmatch_v2,
-                "Start crossmatch selection v2",
+                api.start_select_crossmatch,
+                "Start select crossmatch",
                 """Start a task that collects candidate PGCs for records in a layer 0 table.""",
                 requires_auth=True,
                 audit_action=True,
             ),
             server.Route(
-                "/v2/tasks/crossmatch/preview",
+                "/v1/tasks/select-crossmatch/preview",
                 http.HTTPMethod.POST,
-                api.preview_crossmatch_v2,
-                "Preview crossmatch selection v2",
+                api.preview_select_crossmatch,
+                "Preview select crossmatch",
                 ("Collect candidate PGCs for a random sample of records in a layer 0 table without writing anything."),
                 requires_auth=True,
             ),

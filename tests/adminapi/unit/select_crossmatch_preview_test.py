@@ -35,7 +35,7 @@ def _row(
     }
 
 
-def test_preview_crossmatch_v2_candidate_stats() -> None:
+def test_preview_select_crossmatch_candidate_stats() -> None:
     repo = mock.Mock()
     repo.sample_crossmatch_records.return_value = (["near", "far", "hit"], 8, 8)
     repo.fetch_crossmatch_inputs.return_value = [
@@ -45,7 +45,7 @@ def test_preview_crossmatch_v2_candidate_stats() -> None:
     ]
     repo.layer2_pgcs.return_value = set()
     response = CrossmatchManager(repo).preview_v2(
-        adminapi.PreviewCrossmatchV2Request(table_name="raw", use_coordinates=True, radius_arcsec=30)
+        adminapi.PreviewSelectCrossmatchRequest(table_name="raw", use_coordinates=True, radius_arcsec=30)
     )
     assert (response.total_count, response.eligible_count, response.sample_count) == (8, 8, 3)
     by_count = {stat.candidate_count: stat.percent for stat in response.candidate_count_stats}
@@ -59,17 +59,19 @@ def test_preview_crossmatch_v2_candidate_stats() -> None:
     )
 
 
-def test_preview_crossmatch_v2_missing_table() -> None:
+def test_preview_select_crossmatch_missing_table() -> None:
     repo = mock.Mock()
     repo.sample_crossmatch_records.side_effect = RuntimeError("table 'missing' is not in layer0.tables")
     with pytest.raises(NotFoundError):
-        CrossmatchManager(repo).preview_v2(adminapi.PreviewCrossmatchV2Request(table_name="missing", use_names=True))
+        CrossmatchManager(repo).preview_v2(
+            adminapi.PreviewSelectCrossmatchRequest(table_name="missing", use_names=True)
+        )
 
 
-def test_preview_crossmatch_v2_bad_pgc_column() -> None:
+def test_preview_select_crossmatch_bad_pgc_column() -> None:
     repo = mock.Mock()
     repo.get_table_metadata.return_value = mock.Mock(columns={"ra": object()})
     with pytest.raises(RuleValidationError):
         CrossmatchManager(repo).preview_v2(
-            adminapi.PreviewCrossmatchV2Request(table_name="raw", pgc_column="missing_pgc")
+            adminapi.PreviewSelectCrossmatchRequest(table_name="raw", pgc_column="missing_pgc")
         )

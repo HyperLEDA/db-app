@@ -82,15 +82,15 @@ def _statistics(matched: list[MatchedRecord], written: dict[str, list[int]]) -> 
     ]
 
 
-def _preview_v2_row(item: SelectedRecord) -> spec.PreviewCrossmatchV2Row:
-    return spec.PreviewCrossmatchV2Row(
+def _preview_v2_row(item: SelectedRecord) -> spec.PreviewSelectCrossmatchRow:
+    return spec.PreviewSelectCrossmatchRow(
         record_id=item.record_id,
         designation=item.designation,
         ra=item.ra,
         dec=item.dec,
         candidates=item.candidates,
         neighbors=[
-            spec.PreviewCrossmatchV2Neighbor(
+            spec.PreviewSelectCrossmatchNeighbor(
                 pgc=n.pgc, ra=n.ra, dec=n.dec, distance_arcsec=round(n.distance_deg * 3600, 2), design=n.design
             )
             for n in item.neighbors
@@ -98,11 +98,11 @@ def _preview_v2_row(item: SelectedRecord) -> spec.PreviewCrossmatchV2Row:
     )
 
 
-def _candidate_count_stats(selected: list[SelectedRecord]) -> list[spec.PreviewCrossmatchV2CandidateCountStat]:
+def _candidate_count_stats(selected: list[SelectedRecord]) -> list[spec.PreviewSelectCrossmatchCandidateCountStat]:
     total = len(selected)
     counts = Counter(len(item.candidates) for item in selected)
     return [
-        spec.PreviewCrossmatchV2CandidateCountStat(
+        spec.PreviewSelectCrossmatchCandidateCountStat(
             candidate_count=candidate_count,
             percent=round((100.0 * count / total) if total else 0.0, 1),
         )
@@ -129,16 +129,16 @@ class CrossmatchManager:
             )
         )
 
-    def start_v2(self, request: spec.StartCrossmatchV2Request) -> spec.StartCrossmatchV2Response:
+    def start_v2(self, request: spec.StartSelectCrossmatchRequest) -> spec.StartSelectCrossmatchResponse:
         if self._prefect is None:
             raise InternalError("prefect client is not configured")
         try:
-            params = spec.CrossmatchV2Params.model_validate(request.params)
+            params = spec.SelectCrossmatchParams.model_validate(request.params)
         except pydantic.ValidationError as exc:
             raise RuleValidationError(str(exc)) from exc
-        return spec.StartCrossmatchV2Response(
+        return spec.StartSelectCrossmatchResponse(
             task_id=self._prefect.create_flow_run(
-                name="Crossmatch v2/crossmatch-v2", parameters={"params": params.model_dump()}
+                name="Select crossmatch/select-crossmatch", parameters={"params": params.model_dump()}
             )
         )
 
@@ -281,7 +281,7 @@ class CrossmatchManager:
             statistics=_statistics(matched, written),
         )
 
-    def preview_v2(self, request: spec.PreviewCrossmatchV2Request) -> spec.PreviewCrossmatchV2Response:
+    def preview_v2(self, request: spec.PreviewSelectCrossmatchRequest) -> spec.PreviewSelectCrossmatchResponse:
         pgc_column = request.pgc_column.strip() or None
         if pgc_column is not None:
             info = self._repo.get_table_metadata(layer0.RAWDATA_SCHEMA, request.table_name)
@@ -318,7 +318,7 @@ class CrossmatchManager:
             radius_deg=radius_deg,
             layer2_pgcs=self._repo.layer2_pgcs,
         )
-        return spec.PreviewCrossmatchV2Response(
+        return spec.PreviewSelectCrossmatchResponse(
             total_count=total,
             eligible_count=eligible,
             sample_count=len(selected),

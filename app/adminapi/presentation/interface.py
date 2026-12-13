@@ -57,11 +57,11 @@ class Actions(abc.ABC):
         pass
 
     @abc.abstractmethod
-    def start_crossmatch_v2(self, r: spec.StartCrossmatchV2Request) -> spec.StartCrossmatchV2Response:
+    def start_select_crossmatch(self, r: spec.StartSelectCrossmatchRequest) -> spec.StartSelectCrossmatchResponse:
         pass
 
     @abc.abstractmethod
-    def preview_crossmatch_v2(self, r: spec.PreviewCrossmatchV2Request) -> spec.PreviewCrossmatchV2Response:
+    def preview_select_crossmatch(self, r: spec.PreviewSelectCrossmatchRequest) -> spec.PreviewSelectCrossmatchResponse:
         pass
 
     @abc.abstractmethod

@@ -5,26 +5,26 @@ import structlog
 
 from app.specs import adminapi as spec
 from app.tasks import artifacts, layer2_common
-from app.tasks.crossmatch_v2 import engine
+from app.tasks.select_crossmatch import engine
 
 
-class CrossmatchV2Task(layer2_common.Layer2StorageTask):
+class SelectCrossmatchTask(layer2_common.Layer2StorageTask):
     def __init__(self, logger: structlog.stdlib.BoundLogger, params: Mapping[str, Any]) -> None:
         super().__init__(logger)
         self._params = dict(params)
 
     @classmethod
     def name(cls) -> str:
-        return "crossmatch-v2"
+        return "select-crossmatch"
 
     def run(self) -> None:
-        params = spec.CrossmatchV2Params.model_validate(self._params)
-        progress = artifacts.ProgressTracker("crossmatch-v2-progress")
+        params = spec.SelectCrossmatchParams.model_validate(self._params)
+        progress = artifacts.ProgressTracker("select-crossmatch-progress")
 
         def on_progress(value: float, description: str) -> None:
             progress.update(value, description)
 
         def on_distribution(rows: list[dict[str, Any]], description: str) -> None:
-            artifacts.emit_table("crossmatch-v2-distribution", rows, description)
+            artifacts.emit_table("select-crossmatch-distribution", rows, description)
 
         engine.run(self.repository, params, on_progress, on_distribution, self.log)

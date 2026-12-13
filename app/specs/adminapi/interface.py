@@ -241,7 +241,7 @@ class PreviewCrossmatchResponse(pydantic.BaseModel):
     statistics: list[PreviewCrossmatchStat]
 
 
-class CrossmatchV2MatchOptions(pydantic.BaseModel):
+class SelectCrossmatchMatchOptions(pydantic.BaseModel):
     table_name: str = pydantic.Field(min_length=1, description="Layer 0 table name")
     use_coordinates: bool = pydantic.Field(default=False, description="Include spatial neighbors")
     use_names: bool = pydantic.Field(default=False, description="Include same-name PGCs")
@@ -252,7 +252,7 @@ class CrossmatchV2MatchOptions(pydantic.BaseModel):
     pgc_column: str = pydantic.Field(default="", description="Claimed-PGC column; empty disables matching")
 
     @pydantic.model_validator(mode="after")
-    def validate_channels(self) -> CrossmatchV2MatchOptions:
+    def validate_channels(self) -> SelectCrossmatchMatchOptions:
         if not (self.use_coordinates or self.use_names or self.pgc_column.strip()):
             raise ValueError("at least one of use_coordinates, use_names, or pgc_column is required")
         if self.use_coordinates and not (self.radius_arcsec > 0):
@@ -260,25 +260,25 @@ class CrossmatchV2MatchOptions(pydantic.BaseModel):
         return self
 
 
-class CrossmatchV2Params(CrossmatchV2MatchOptions):
+class SelectCrossmatchParams(SelectCrossmatchMatchOptions):
     row_filter: str = pydantic.Field(default="", description="SQL boolean on rawdata columns")
     batch_size: int = pydantic.Field(default=1000, ge=1, le=500_000, description="Records read per batch")
 
 
-class StartCrossmatchV2Request(WriteRequest):
+class StartSelectCrossmatchRequest(WriteRequest):
     params: dict[str, Any]
 
 
-class StartCrossmatchV2Response(pydantic.BaseModel):
+class StartSelectCrossmatchResponse(pydantic.BaseModel):
     task_id: str
 
 
-class PreviewCrossmatchV2Request(CrossmatchV2MatchOptions):
+class PreviewSelectCrossmatchRequest(SelectCrossmatchMatchOptions):
     row_filter: str | None = None
     sample_size: int = pydantic.Field(default=1000, ge=1, le=500_000, description="Records sampled for preview")
 
 
-class PreviewCrossmatchV2Neighbor(pydantic.BaseModel):
+class PreviewSelectCrossmatchNeighbor(pydantic.BaseModel):
     pgc: int
     ra: float
     dec: float
@@ -286,26 +286,26 @@ class PreviewCrossmatchV2Neighbor(pydantic.BaseModel):
     design: str | None = None
 
 
-class PreviewCrossmatchV2Row(pydantic.BaseModel):
+class PreviewSelectCrossmatchRow(pydantic.BaseModel):
     record_id: str
     designation: str | None = None
     ra: float | None = None
     dec: float | None = None
     candidates: list[int]
-    neighbors: list[PreviewCrossmatchV2Neighbor]
+    neighbors: list[PreviewSelectCrossmatchNeighbor]
 
 
-class PreviewCrossmatchV2CandidateCountStat(pydantic.BaseModel):
+class PreviewSelectCrossmatchCandidateCountStat(pydantic.BaseModel):
     candidate_count: int
     percent: float
 
 
-class PreviewCrossmatchV2Response(pydantic.BaseModel):
+class PreviewSelectCrossmatchResponse(pydantic.BaseModel):
     total_count: int
     eligible_count: int
     sample_count: int
-    candidate_count_stats: list[PreviewCrossmatchV2CandidateCountStat]
-    rows: list[PreviewCrossmatchV2Row]
+    candidate_count_stats: list[PreviewSelectCrossmatchCandidateCountStat]
+    rows: list[PreviewSelectCrossmatchRow]
 
 
 SubmitMatchParameter = Literal["coordinates", "name", "pgc", "redshift", "nature"]

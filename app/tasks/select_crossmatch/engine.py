@@ -15,7 +15,7 @@ DistributionCallback = Callable[[list[dict[str, Any]], str], None]
 
 def run(
     repo: repository.Repository,
-    params: spec.CrossmatchV2Params,
+    params: spec.SelectCrossmatchParams,
     on_progress: ProgressCallback,
     on_distribution: DistributionCallback,
     logger: structlog.stdlib.BoundLogger,
