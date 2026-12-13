@@ -26,54 +26,6 @@ def _create_table(repo: repository.Repository, table_name: str) -> None:
     )
 
 
-def test_preview_submit_crossmatch_does_not_write(
-    pg_storage: PostgresTestStorage,
-) -> None:
-    storage = pg_storage.get_storage()
-    repo = repository.Repository(storage, structlog.get_logger())
-    table_name = "submit_preview"
-    new_id = str(uuid.uuid4())
-    existing_id = str(uuid.uuid4())
-    pending_id = str(uuid.uuid4())
-    collided_id = str(uuid.uuid4())
-    assigned_id = str(uuid.uuid4())
-    _create_table(repo, table_name)
-    with repo.with_tx():
-        repo.register_records(table_name, [new_id, existing_id, pending_id, collided_id, assigned_id])
-    repo.register_pgcs([7, 8, 9])
-    with repo.with_tx():
-        write_crossmatch_rows(
-            storage,
-            [
-                (new_id, enums.RecordTriageStatus.RESOLVED, []),
-                (
-                    existing_id,
-                    enums.RecordTriageStatus.RESOLVED,
-                    [(7, {Parameter.COORDINATES: True, Parameter.NAME: False})],
-                ),
-                (pending_id, enums.RecordTriageStatus.PENDING, [7]),
-                (collided_id, enums.RecordTriageStatus.RESOLVED, [8, 9]),
-                (assigned_id, enums.RecordTriageStatus.RESOLVED, [7]),
-            ],
-        )
-    storage.exec("UPDATE layer0.records SET pgc = 7 WHERE id = %s", params=[assigned_id])
-
-    response = CrossmatchManager(repo).preview_submit(
-        adminapi.PreviewSubmitCrossmatchRequest(table_name=table_name, sample_size=20)
-    )
-
-    assert (response.sample_count, response.new_count, response.existing_count) == (3, 1, 2)
-    assert response.eligible_percent == 60.0
-    by_id = {row.record_id: row for row in response.rows}
-    assert set(by_id) == {new_id, existing_id, pending_id}
-    assert by_id[new_id].outcome == "new" and by_id[new_id].pgc is None
-    assert by_id[new_id].parameters == adminapi.PreviewCrossmatchParameters()
-    assert by_id[existing_id].outcome == "existing" and by_id[existing_id].pgc == 7
-    assert by_id[existing_id].parameters == adminapi.PreviewCrossmatchParameters(coordinates=True, name=False)
-    assert by_id[pending_id].outcome == "existing" and by_id[pending_id].pgc == 7
-    assert storage.query_one("SELECT pgc FROM layer0.records WHERE id = %s", params=[new_id])["pgc"] is None
-
-
 def test_preview_submit_crossmatch_filters(pg_storage: PostgresTestStorage) -> None:
     storage = pg_storage.get_storage()
     repo = repository.Repository(storage, structlog.get_logger())

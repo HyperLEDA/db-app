@@ -334,25 +334,16 @@ def refresh_table_stats() -> None:
     _execute_task(task, "refresh-table-stats", {"task.name": "refresh-table-stats"})
 
 
-def run_crossmatch(params: Mapping[str, Any]) -> None:
-    log = _flow_logger()
-    task = CrossmatchTask(log, params)
-    _execute_task(task, "tasks.crossmatch", {"task.table_name": str(params.get("table_name", ""))})
-
-
 @flow(
     log_prints=False,
     name="Crossmatch",
     description="Cross-identify records in a layer 0 table against layer 2 objects.",
 )
 def crossmatch(params: spec.CrossmatchParams) -> None:
-    run_crossmatch(params.model_dump())
-
-
-def run_select_crossmatch(params: Mapping[str, Any]) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = SelectCrossmatchTask(log, params)
-    _execute_task(task, "tasks.select_crossmatch", {"task.table_name": str(params.get("table_name", ""))})
+    task = CrossmatchTask(log, payload)
+    _execute_task(task, "tasks.crossmatch", {"task.table_name": params.table_name})
 
 
 @flow(
@@ -361,13 +352,10 @@ def run_select_crossmatch(params: Mapping[str, Any]) -> None:
     description="Collect candidate PGCs for records in a layer 0 table against layer 2 objects.",
 )
 def select_crossmatch(params: spec.SelectCrossmatchParams) -> None:
-    run_select_crossmatch(params.model_dump())
-
-
-def run_submit_crossmatch(params: Mapping[str, Any]) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = SubmitCrossmatchTask(log, params)
-    _execute_task(task, "tasks.submit_crossmatch", {"task.table_name": str(params.get("table_name", ""))})
+    task = SelectCrossmatchTask(log, payload)
+    _execute_task(task, "tasks.select_crossmatch", {"task.table_name": params.table_name})
 
 
 @flow(
@@ -375,13 +363,10 @@ def run_submit_crossmatch(params: Mapping[str, Any]) -> None:
     name="Submit crossmatch",
 )
 def submit_crossmatch(params: spec.SubmitCrossmatchParams) -> None:
-    run_submit_crossmatch(params.model_dump())
-
-
-def run_submit_crossmatch_v2(params: Mapping[str, Any]) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = SubmitCrossmatchV2Task(log, params)
-    _execute_task(task, "tasks.submit_crossmatch_v2", {"task.table_name": str(params.get("table_name", ""))})
+    task = SubmitCrossmatchTask(log, payload)
+    _execute_task(task, "tasks.submit_crossmatch", {"task.table_name": params.table_name})
 
 
 @flow(
@@ -390,13 +375,10 @@ def run_submit_crossmatch_v2(params: Mapping[str, Any]) -> None:
     description="Assign PGCs from crossmatch candidates using a rules engine.",
 )
 def submit_crossmatch_v2(params: spec.SubmitCrossmatchV2Params) -> None:
-    run_submit_crossmatch_v2(params.model_dump())
-
-
-def run_submit_crossmatch_manual(params: Mapping[str, Any]) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = SubmitCrossmatchManualTask(log, params)
-    _execute_task(task, "tasks.submit_crossmatch_manual", {"task.table_name": str(params.get("table_name", ""))})
+    task = SubmitCrossmatchV2Task(log, payload)
+    _execute_task(task, "tasks.submit_crossmatch_v2", {"task.table_name": params.table_name})
 
 
 @flow(
@@ -405,18 +387,17 @@ def run_submit_crossmatch_manual(params: Mapping[str, Any]) -> None:
     description="Assign PGCs from a single manual crossmatch choice per record.",
 )
 def submit_crossmatch_manual(params: spec.SubmitCrossmatchManualParams) -> None:
-    run_submit_crossmatch_manual(params.model_dump())
-
-
-def run_structured_upload(catalog: layer1.Catalog, params: Mapping[str, Any]) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = structured_upload.StructuredCatalogUploadTask(log, catalog, params)
-    _execute_task(task, "tasks.structured_upload", {"task.catalog": catalog.value})
+    task = SubmitCrossmatchManualTask(log, payload)
+    _execute_task(task, "tasks.submit_crossmatch_manual", {"task.table_name": params.table_name})
 
 
 def _structured_upload_flow(catalog: layer1.Catalog) -> Flow:
     def run_upload(params: dict[str, Any]) -> None:
-        run_structured_upload(catalog, params)
+        log = _flow_logger()
+        task = structured_upload.StructuredCatalogUploadTask(log, catalog, params)
+        _execute_task(task, "tasks.structured_upload", {"task.catalog": catalog.value})
 
     run_upload.__qualname__ = f"structured_upload_{catalog.value}"
     run_upload.__name__ = run_upload.__qualname__
