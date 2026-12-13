@@ -201,8 +201,13 @@ class Repository(postgres.TransactionalPGRepository):
 
     def preview_submit_crossmatch_v2(
         self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
-    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float]:
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float, int]:
         return self._layer0_records.preview_submit_crossmatch_v2(selection, sample_size)
+
+    def preview_submit_crossmatch_v2_rows(
+        self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
+    ) -> list[dict[str, Any]]:
+        return self._layer0_records.preview_submit_crossmatch_v2_rows(decisions)
 
     def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
         return self._layer0_records.merge_pgcs(merges)

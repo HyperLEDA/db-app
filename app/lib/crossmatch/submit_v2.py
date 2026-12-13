@@ -6,6 +6,7 @@ from typing import Any, Literal
 from psycopg import sql
 
 from app.lib.crossmatch import rules as crossmatch_rules
+from app.lib.crossmatch.matching import angular_distance_deg
 from app.lib.crossmatch.rules.base import SubmitRule
 from app.lib.crossmatch.submit import PREWARM_THRESHOLD, AssignRecordPgcsPreconditionError, _prewarm, drop_submit_plan
 from app.lib.storage import postgres, sql_row_filter
@@ -256,30 +257,155 @@ def sample_eligible_record_ids(
     return [str(row["record_id"]) for row in rows]
 
 
+def count_eligible_record_ids(storage: postgres.PgStorage, table_id: int, selection: SubmitV2Selection) -> int:
+    query = sql.SQL("SELECT COUNT(*)::int AS cnt FROM ({base}) e").format(
+        base=eligible_record_ids_query(table_id, selection)
+    )
+    return int(storage.query(query, read_only=True)[0]["cnt"])
+
+
 def preview_decisions(
     storage: postgres.PgStorage,
     table_id: int,
     selection: SubmitV2Selection,
     sample_size: int,
-) -> tuple[list[SubmitV2Decision], float]:
+) -> tuple[list[SubmitV2Decision], float, int]:
+    total_count = count_eligible_record_ids(storage, table_id, selection)
     record_ids = sample_eligible_record_ids(storage, table_id, selection, sample_size)
     decisions = decide_records(storage, selection, record_ids)
     eligible_percent = round(100.0 * len(decisions) / len(record_ids), 1) if record_ids else 0.0
-    return decisions, eligible_percent
+    return decisions, eligible_percent, total_count
 
 
-def preview_rows(decisions: Sequence[SubmitV2Decision]) -> list[dict[str, Any]]:
-    return [
-        {
-            "record_id": decision.record_id,
-            "outcome": decision.outcome,
-            "pgc": decision.pgc,
-            "candidates": decision.candidates,
-            "surviving_pgcs": decision.surviving_pgcs,
-            "rules": decision.rules,
+def preview_rows(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decision]) -> list[dict[str, Any]]:
+    sky_by_record = _load_preview_sky(storage, decisions)
+    rows: list[dict[str, Any]] = []
+    for decision in decisions:
+        sky = sky_by_record.get(decision.record_id, {})
+        neighbors = sky.get("neighbors", [])
+        rows.append(
+            {
+                "record_id": decision.record_id,
+                "outcome": decision.outcome,
+                "pgc": decision.pgc,
+                "candidates": [neighbor["pgc"] for neighbor in neighbors],
+                "surviving_pgcs": decision.surviving_pgcs,
+                "rules": decision.rules,
+                "designation": sky.get("designation"),
+                "ra": sky.get("ra"),
+                "dec": sky.get("dec"),
+                "neighbors": neighbors,
+            }
+        )
+    return rows
+
+
+def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decision]) -> dict[str, dict[str, Any]]:
+    if not decisions:
+        return {}
+
+    record_ids = [decision.record_id for decision in decisions]
+    record_rows = storage.query(
+        """
+        SELECT
+            r.id::text AS record_id,
+            d.design AS designation,
+            icrs.ra AS ra,
+            icrs.dec AS dec
+        FROM layer0.records r
+        LEFT JOIN LATERAL (
+            SELECT design FROM designation.data WHERE record_id = r.id LIMIT 1
+        ) d ON TRUE
+        LEFT JOIN icrs.data icrs ON icrs.record_id = r.id
+        WHERE r.id = ANY(%s)
+        """,
+        params=[record_ids],
+        read_only=True,
+    )
+    records = {
+        str(row["record_id"]): {
+            "designation": None if row["designation"] is None else str(row["designation"]),
+            "ra": None if row["ra"] is None else float(row["ra"]),
+            "dec": None if row["dec"] is None else float(row["dec"]),
         }
-        for decision in decisions
-    ]
+        for row in record_rows
+    }
+
+    candidate_pgcs = sorted({pgc for decision in decisions for pgc in decision.candidates})
+    objects: dict[int, dict[str, Any]] = {}
+    names: dict[int, str] = {}
+    if candidate_pgcs:
+        object_rows = storage.query(
+            """
+            SELECT pgc, name, ra, dec
+            FROM layer2.objects
+            WHERE pgc = ANY(%s)
+            """,
+            params=[candidate_pgcs],
+            read_only=True,
+        )
+        objects = {
+            int(row["pgc"]): {
+                "design": None if row["name"] is None else str(row["name"]),
+                "ra": None if row["ra"] is None else float(row["ra"]),
+                "dec": None if row["dec"] is None else float(row["dec"]),
+            }
+            for row in object_rows
+        }
+        names = {pgc: design for pgc, obj in objects.items() if (design := obj["design"]) is not None}
+        missing_name_pgcs = [pgc for pgc in candidate_pgcs if pgc not in names]
+        if missing_name_pgcs:
+            designation_rows = storage.query(
+                """
+                SELECT DISTINCT ON (pgc) pgc, design
+                FROM layer2.designations
+                WHERE pgc = ANY(%s)
+                ORDER BY
+                    pgc,
+                    CASE WHEN design ~ '^PGC[[:space:]]' THEN 1 ELSE 0 END,
+                    design
+                """,
+                params=[missing_name_pgcs],
+                read_only=True,
+            )
+            for row in designation_rows:
+                names[int(row["pgc"])] = str(row["design"])
+
+    sky_by_record: dict[str, dict[str, Any]] = {}
+    for decision in decisions:
+        record = records.get(decision.record_id, {"designation": None, "ra": None, "dec": None})
+        neighbors: list[dict[str, Any]] = []
+        record_ra, record_dec = record["ra"], record["dec"]
+        for pgc in decision.candidates:
+            obj = objects.get(pgc)
+            ra = obj["ra"] if obj is not None else None
+            dec = obj["dec"] if obj is not None else None
+            distance_arcsec: float | None = None
+            if record_ra is not None and record_dec is not None and ra is not None and dec is not None:
+                distance_arcsec = round(angular_distance_deg(record_ra, record_dec, ra, dec) * 3600.0, 2)
+            neighbors.append(
+                {
+                    "pgc": pgc,
+                    "ra": ra,
+                    "dec": dec,
+                    "distance_arcsec": distance_arcsec,
+                    "design": names.get(pgc),
+                }
+            )
+        neighbors.sort(
+            key=lambda neighbor: (
+                neighbor["distance_arcsec"] is None,
+                neighbor["distance_arcsec"] if neighbor["distance_arcsec"] is not None else 0.0,
+                neighbor["pgc"],
+            )
+        )
+        sky_by_record[decision.record_id] = {
+            "designation": record["designation"],
+            "ra": record_ra,
+            "dec": record_dec,
+            "neighbors": neighbors,
+        }
+    return sky_by_record
 
 
 def create_submit_plan(
@@ -365,6 +491,7 @@ __all__ = [
     "Outcome",
     "SubmitV2Decision",
     "SubmitV2Selection",
+    "count_eligible_record_ids",
     "create_submit_plan",
     "decide_records",
     "drop_submit_plan",

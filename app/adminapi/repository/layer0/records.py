@@ -82,9 +82,14 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
 
     def preview_submit_crossmatch_v2(
         self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
-    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float]:
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float, int]:
         table_id = require_table_id(self._storage, selection.table_name)
         return crossmatch_submit_v2.preview_decisions(self._storage, table_id, selection, sample_size)
+
+    def preview_submit_crossmatch_v2_rows(
+        self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
+    ) -> list[dict[str, Any]]:
+        return crossmatch_submit_v2.preview_rows(self._storage, decisions)
 
     def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
         pgcs_to_insert = {record_id: pgc for record_id, pgc in pgcs.items() if pgc is not None}

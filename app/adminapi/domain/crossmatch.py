@@ -216,14 +216,17 @@ class CrossmatchManager:
         except ValueError as exc:
             raise RuleValidationError(str(exc)) from exc
         try:
-            decisions, eligible_percent = self._repo.preview_submit_crossmatch_v2(selection, request.sample_size)
+            decisions, eligible_percent, total_count = self._repo.preview_submit_crossmatch_v2(
+                selection, request.sample_size
+            )
         except RuntimeError as exc:
             if "not in layer0.tables" not in str(exc):
                 raise
             raise NotFoundError(entity_name="table", entity=request.table_name) from exc
-        rows = crossmatch_submit_v2.preview_rows(decisions)
+        rows = self._repo.preview_submit_crossmatch_v2_rows(decisions)
         return spec.PreviewSubmitCrossmatchV2Response(
             sample_count=len(decisions),
+            total_count=total_count,
             eligible_percent=eligible_percent,
             new_count=sum(row["outcome"] == "new" for row in rows),
             existing_count=sum(row["outcome"] == "existing" for row in rows),

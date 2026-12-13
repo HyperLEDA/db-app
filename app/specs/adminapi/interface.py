@@ -405,6 +405,14 @@ class PreviewSubmitCrossmatchV2Request(SubmitCrossmatchV2Selection):
     )
 
 
+class PreviewSubmitCrossmatchV2Neighbor(pydantic.BaseModel):
+    pgc: int
+    ra: float | None = None
+    dec: float | None = None
+    distance_arcsec: float | None = None
+    design: str | None = None
+
+
 class PreviewSubmitCrossmatchV2Row(pydantic.BaseModel):
     record_id: str
     outcome: str
@@ -412,10 +420,15 @@ class PreviewSubmitCrossmatchV2Row(pydantic.BaseModel):
     candidates: list[int]
     surviving_pgcs: list[int]
     rules: dict[str, bool] | None = None
+    designation: str | None = None
+    ra: float | None = None
+    dec: float | None = None
+    neighbors: list[PreviewSubmitCrossmatchV2Neighbor] = pydantic.Field(default_factory=list)
 
 
 class PreviewSubmitCrossmatchV2Response(pydantic.BaseModel):
     sample_count: int
+    total_count: int
     eligible_percent: float
     new_count: int
     existing_count: int
