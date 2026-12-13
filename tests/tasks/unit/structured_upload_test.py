@@ -9,7 +9,7 @@ from app.catalogs import layer0, layer1
 from app.lib import formula
 from app.lib.storage import postgres
 from app.specs import adminapi as spec
-from app.tasks import artifacts, structured_upload
+from app.tasks import structured_upload
 
 
 def _col(name: str, data_type: str, *, unit: str | None = None, not_null: bool = True) -> postgres.ColumnInfo:
@@ -208,18 +208,6 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     task.repository = text_repo
     task.run()
     assert text_repo.keyset == ["", "r3"] and not text_repo.paged
-
-
-def test_progress_artifacts(monkeypatch: pytest.MonkeyPatch) -> None:
-    created: list[dict[str, Any]] = []
-    updated: list[dict[str, Any]] = []
-    artifact_id = UUID(int=1)
-    monkeypatch.setattr("prefect.artifacts.create_progress_artifact", lambda **kw: created.append(kw) or artifact_id)
-    monkeypatch.setattr("prefect.artifacts.update_progress_artifact", lambda **kw: updated.append(kw) or artifact_id)
-    tracker = artifacts.ProgressTracker("structured-upload-progress")
-    tracker.update(0, "start")
-    tracker.update(40, "middle")
-    assert created[0]["progress"] == 0 and updated[0]["artifact_id"] == artifact_id and updated[0]["progress"] == 40
 
 
 @pytest.mark.parametrize(

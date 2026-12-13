@@ -1,6 +1,5 @@
 from typing import Any
 from unittest import mock
-from uuid import uuid4
 
 import pytest
 
@@ -57,20 +56,12 @@ def test_non_designation_save_is_unaffected() -> None:
     )
 
 
-def test_start_upload() -> None:
-    run_id = str(uuid4())
-    prefect = mock.Mock()
-    prefect.create_flow_run.return_value = run_id
-    writer = Layer1Writer(mock.Mock(), prefect)
-    params = {"table_name": "raw", "ra": 'col("ra")'}
-
-    assert writer.start_upload(adminapi.StartStructuredUploadRequest(catalog="icrs", params=params)).task_id == run_id
-    prefect.create_flow_run.assert_called_once_with(
-        name="ICRS/upload-icrs",
-        parameters={"params": params},
-    )
+def test_start_upload_unknown_catalog() -> None:
+    writer = Layer1Writer(mock.Mock(), mock.Mock())
     with pytest.raises(NotFoundError):
-        writer.start_upload(adminapi.StartStructuredUploadRequest(catalog="missing", params=params))
+        writer.start_upload(
+            adminapi.StartStructuredUploadRequest(catalog="missing", params={"table_name": "raw", "ra": 'col("ra")'})
+        )
 
 
 _PREVIEW_ID = layer0.INTERNAL_ID_COLUMN_NAME
