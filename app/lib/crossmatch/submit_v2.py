@@ -8,50 +8,21 @@ from psycopg import sql
 from app.lib.crossmatch import rules as crossmatch_rules
 from app.lib.crossmatch.matching import angular_distance_deg
 from app.lib.crossmatch.rules.base import SubmitRule
-from app.lib.crossmatch.submit import PREWARM_THRESHOLD, AssignRecordPgcsPreconditionError, _prewarm, drop_submit_plan
+from app.lib.crossmatch.submit import (
+    PREWARM_THRESHOLD,
+    SUBMIT_PLAN_BATCH,
+    AssignRecordPgcsPreconditionError,
+    _prewarm,
+    drop_submit_plan,
+)
 from app.lib.storage import postgres, sql_row_filter
 
-Outcome = Literal["new", "existing", "manual"]
-
-SUBMIT_PLAN_BATCH_V2 = sql.SQL(
-    """
-    WITH batch AS (
-        SELECT
-            r.ctid AS rid,
-            p.pgc IS NULL AS is_new,
-            p.is_manual,
-            COALESCE(p.pgc, nextval(pg_get_serial_sequence('common.pgc', 'id'))::int) AS pgc
-        FROM submit_plan p
-        JOIN layer0.records r ON r.ctid = p.rid
-        WHERE p.n > %s AND p.n <= %s AND r.id = p.record_id AND r.pgc IS NULL
-        FOR UPDATE OF r
-    ),
-    minted AS (
-        INSERT INTO common.pgc (id) SELECT pgc FROM batch WHERE is_new
-    ),
-    updated AS (
-        UPDATE layer0.records r
-        SET pgc = b.pgc
-        FROM batch b
-        WHERE r.ctid = b.rid
-        RETURNING r.pgc, b.is_new, b.is_manual
-    ),
-    changes AS (
-        INSERT INTO common.pgc_changes (pgc) SELECT DISTINCT pgc FROM updated
-    )
-    SELECT
-        COUNT(*) FILTER (WHERE is_new AND NOT is_manual)::int AS new,
-        COUNT(*) FILTER (WHERE NOT is_new AND NOT is_manual)::int AS existing,
-        COUNT(*) FILTER (WHERE is_manual)::int AS manual
-    FROM updated
-    """
-)
+Outcome = Literal["new", "existing"]
 
 
 @dataclass(frozen=True)
 class SubmitV2Selection:
     table_name: str
-    include_manual: bool
     accept_mode: crossmatch_rules.AcceptMode
     rules_mode: crossmatch_rules.RulesMode
     rules: tuple[tuple[str, SubmitRule], ...]
@@ -70,7 +41,6 @@ class SubmitV2Decision:
 def selection_from(
     *,
     table_name: str,
-    include_manual: bool,
     accept_mode: crossmatch_rules.AcceptMode,
     rules_mode: crossmatch_rules.RulesMode,
     rules: Mapping[str, Mapping[str, object]],
@@ -79,7 +49,6 @@ def selection_from(
     parsed = crossmatch_rules.parse_rules(rules)
     return SubmitV2Selection(
         table_name=table_name,
-        include_manual=include_manual,
         accept_mode=accept_mode,
         rules_mode=rules_mode,
         rules=tuple(zip(rules.keys(), parsed, strict=True)),
@@ -96,7 +65,6 @@ def decide_records(
         return []
 
     candidates_by_record = _load_candidates(storage, record_ids)
-    choices_by_record = _load_choices(storage, record_ids) if selection.include_manual else {}
 
     rule_objs = [rule for _, rule in selection.rules]
     auto_ids = [record_id for record_id in record_ids if record_id in candidates_by_record]
@@ -107,20 +75,6 @@ def decide_records(
 
     decisions: list[SubmitV2Decision] = []
     for record_id in record_ids:
-        manual = _manual_decision(choices_by_record.get(record_id))
-        if selection.include_manual and manual is not None:
-            _, pgc = manual
-            decisions.append(
-                SubmitV2Decision(
-                    record_id=record_id,
-                    outcome="manual",
-                    pgc=pgc,
-                    candidates=candidates_by_record.get(record_id, []),
-                    rules=None,
-                )
-            )
-            continue
-
         if record_id not in candidates_by_record:
             continue
 
@@ -148,17 +102,6 @@ def decide_records(
     return decisions
 
 
-def _manual_decision(choices: list[int | None] | None) -> tuple[Outcome, int | None] | None:
-    if choices is None:
-        return None
-    if len(choices) == 1 and choices[0] is None:
-        return "manual", None
-    non_null = [pgc for pgc in choices if pgc is not None]
-    if len(choices) == 1 and len(non_null) == 1:
-        return "manual", non_null[0]
-    return None
-
-
 def _load_candidates(storage: postgres.PgStorage, record_ids: Sequence[str]) -> dict[str, list[int]]:
     rows = storage.query(
         """
@@ -183,22 +126,6 @@ def _load_candidates(storage: postgres.PgStorage, record_ids: Sequence[str]) -> 
     return dict(result)
 
 
-def _load_choices(storage: postgres.PgStorage, record_ids: Sequence[str]) -> dict[str, list[int | None]]:
-    rows = storage.query(
-        """
-        SELECT record_id::text AS record_id, pgc
-        FROM layer0.crossmatch_choices
-        WHERE record_id = ANY(%s)
-        ORDER BY record_id, pgc NULLS FIRST
-        """,
-        params=[list(record_ids)],
-    )
-    result: dict[str, list[int | None]] = defaultdict(list)
-    for row in rows:
-        result[str(row["record_id"])].append(None if row["pgc"] is None else int(row["pgc"]))
-    return dict(result)
-
-
 def eligible_record_ids_query(table_id: int, selection: SubmitV2Selection) -> sql.Composed:
     raw_join: sql.Composable = sql.SQL("")
     predicates: list[sql.Composable] = [
@@ -219,31 +146,10 @@ def eligible_record_ids_query(table_id: int, selection: SubmitV2Selection) -> sq
         {raw_join}
         WHERE {predicates}
           AND EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)
         """
     ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
-
-    if not selection.include_manual:
-        return sql.SQL("{auto} ORDER BY rid").format(auto=auto)
-
-    manual = sql.SQL(
-        """
-        SELECT r.id::text AS record_id, r.ctid AS rid
-        FROM layer0.records r
-        {raw_join}
-        WHERE {predicates}
-          AND EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)
-        """
-    ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
-    return sql.SQL(
-        """
-        SELECT record_id, rid FROM (
-            {auto}
-            UNION
-            {manual}
-        ) x
-        ORDER BY rid
-        """
-    ).format(auto=auto, manual=manual)
+    return sql.SQL("{auto} ORDER BY rid").format(auto=auto)
 
 
 def sample_eligible_record_ids(
@@ -412,8 +318,7 @@ def create_submit_plan(
             n bigint PRIMARY KEY,
             rid tid NOT NULL,
             record_id text NOT NULL,
-            pgc int NULL,
-            is_manual boolean NOT NULL
+            pgc int NULL
         )
         """
     )
@@ -434,7 +339,7 @@ def create_submit_plan(
         decisions = decide_records(storage, selection, record_ids)
         if decisions:
             with storage.get_connection().cursor() as cur:
-                with cur.copy("COPY submit_plan (n, rid, record_id, pgc, is_manual) FROM STDIN") as copy:
+                with cur.copy("COPY submit_plan (n, rid, record_id, pgc) FROM STDIN") as copy:
                     for decision in decisions:
                         planned += 1
                         copy.write_row(
@@ -443,7 +348,6 @@ def create_submit_plan(
                                 rid_by_id[decision.record_id],
                                 decision.record_id,
                                 decision.pgc,
-                                decision.outcome == "manual",
                             )
                         )
         offset += len(rows)
@@ -471,14 +375,14 @@ def create_submit_plan(
     return total
 
 
-def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int, int]:
+def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int]:
     storage.exec("SET LOCAL synchronous_commit = off")
     storage.exec("SET LOCAL session_replication_role = replica")
-    row = storage.query_one(SUBMIT_PLAN_BATCH_V2, params=[start, stop])
-    new, existing, manual = int(row["new"]), int(row["existing"]), int(row["manual"])
-    if new + existing + manual:
+    row = storage.query_one(SUBMIT_PLAN_BATCH, params=[start, stop])
+    new, existing = int(row["new"]), int(row["existing"])
+    if new + existing:
         storage.exec("UPDATE layer0.tables SET modification_dt = now() WHERE id = %s", params=[table_id])
-    return new, existing, manual
+    return new, existing
 
 
 __all__ = [

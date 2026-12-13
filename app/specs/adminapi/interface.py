@@ -371,7 +371,6 @@ SubmitRulesMode = Literal["and", "or"]
 class SubmitCrossmatchV2Selection(pydantic.BaseModel):
     table_name: str = pydantic.Field(min_length=1, description="Layer 0 table name")
     row_filter: str = pydantic.Field(default="", description="SQL boolean on rawdata columns")
-    include_manual: bool = pydantic.Field(default=False, description="Include manual crossmatch_choices")
     accept_mode: SubmitAcceptMode = pydantic.Field(
         default="both",
         description="Accept zero survivors as NEW, exactly one as EXISTING, or both",
@@ -429,8 +428,45 @@ class PreviewSubmitCrossmatchV2Response(pydantic.BaseModel):
     eligible_percent: float
     new_count: int
     existing_count: int
-    manual_count: int
     rows: list[PreviewSubmitCrossmatchV2Row]
+
+
+class SubmitCrossmatchManualSelection(pydantic.BaseModel):
+    table_name: str = pydantic.Field(min_length=1, description="Layer 0 table name")
+    row_filter: str = pydantic.Field(default="", description="SQL boolean on rawdata columns")
+
+
+class SubmitCrossmatchManualParams(SubmitCrossmatchManualSelection):
+    batch_size: int = pydantic.Field(default=5000, ge=1, le=10_000, description="Records submitted per batch")
+
+
+class StartSubmitCrossmatchManualRequest(WriteRequest):
+    params: dict[str, Any]
+
+
+class StartSubmitCrossmatchManualResponse(pydantic.BaseModel):
+    task_id: str
+
+
+class PreviewSubmitCrossmatchManualRequest(SubmitCrossmatchManualSelection):
+    sample_size: int = pydantic.Field(
+        default=5000, ge=1, le=10_000, description="Eligible records sampled (usually the batch size)"
+    )
+
+
+class PreviewSubmitCrossmatchManualRow(pydantic.BaseModel):
+    record_id: str
+    outcome: str
+    pgc: int | None = None
+    designation: str | None = None
+
+
+class PreviewSubmitCrossmatchManualResponse(pydantic.BaseModel):
+    sample_count: int
+    total_count: int
+    new_count: int
+    existing_count: int
+    rows: list[PreviewSubmitCrossmatchManualRow]
 
 
 class PreviewStructuredUploadRequest(pydantic.BaseModel):

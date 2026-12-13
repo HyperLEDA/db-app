@@ -30,7 +30,6 @@ def test_start_submit_crossmatch_v2() -> None:
             "params": {
                 "table_name": "raw",
                 "row_filter": "",
-                "include_manual": False,
                 "accept_mode": "both",
                 "rules_mode": "or",
                 "rules": {"within_radius": {"radius_arcsec": 60}},
@@ -49,5 +48,4 @@ def test_submit_crossmatch_v2_params_defaults() -> None:
     assert params.accept_mode == "both"
     assert params.rules_mode == "or"
     assert params.rules == {}
-    assert params.include_manual is False
     assert params.batch_size == 5000

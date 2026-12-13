@@ -22,6 +22,7 @@ from app.tasks import interface, structured_upload
 from app.tasks.crossmatch.task import CrossmatchTask
 from app.tasks.select_crossmatch.task import SelectCrossmatchTask
 from app.tasks.submit_crossmatch.task import SubmitCrossmatchTask
+from app.tasks.submit_crossmatch_manual.task import SubmitCrossmatchManualTask
 from app.tasks.submit_crossmatch_v2.task import SubmitCrossmatchV2Task
 
 _tracer = trace.get_tracer("tasks")
@@ -396,6 +397,22 @@ def submit_crossmatch_v2(params: dict[str, Any]) -> None:
     run_submit_crossmatch_v2(params)
 
 
+def run_submit_crossmatch_manual(params: Mapping[str, Any]) -> None:
+    log = _flow_logger()
+    task = SubmitCrossmatchManualTask(log, params)
+    _execute_task(task, "tasks.submit_crossmatch_manual", {"task.table_name": str(params.get("table_name", ""))})
+
+
+@flow(
+    log_prints=False,
+    name="Submit crossmatch manual",
+    description="Assign PGCs from a single manual crossmatch choice per record.",
+    validate_parameters=False,
+)
+def submit_crossmatch_manual(params: dict[str, Any]) -> None:
+    run_submit_crossmatch_manual(params)
+
+
 def run_structured_upload(catalog: layer1.Catalog, params: Mapping[str, Any]) -> None:
     log = _flow_logger()
     task = structured_upload.StructuredCatalogUploadTask(log, catalog, params)
@@ -436,6 +453,7 @@ FLOWS_BY_NAME: dict[str, Flow] = {
     "select-crossmatch": select_crossmatch,
     "submit-crossmatch": submit_crossmatch,
     "submit-crossmatch-v2": submit_crossmatch_v2,
+    "submit-crossmatch-manual": submit_crossmatch_manual,
 }
 
 
@@ -473,6 +491,7 @@ def build_deployments(
     deployments.append(_select_crossmatch_deployment(worker.work_pool_name, job_variables))
     deployments.append(_submit_crossmatch_deployment(worker.work_pool_name, job_variables))
     deployments.append(_submit_crossmatch_v2_deployment(worker.work_pool_name, job_variables))
+    deployments.append(_submit_crossmatch_manual_deployment(worker.work_pool_name, job_variables))
     return deployments
 
 
@@ -525,6 +544,19 @@ def _submit_crossmatch_v2_deployment(work_pool_name: str, job_variables: dict[st
     deployment._parameter_openapi_schema = _openapi_for_params(spec.SubmitCrossmatchV2Params)  # noqa: SLF001
     if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
         raise RuntimeError("parameter schema for submit-crossmatch-v2 is empty")
+    return deployment
+
+
+def _submit_crossmatch_manual_deployment(work_pool_name: str, job_variables: dict[str, Any]) -> RunnerDeployment:
+    deployment = submit_crossmatch_manual.to_deployment(
+        name="submit-crossmatch-manual",
+        enforce_parameter_schema=True,
+        work_pool_name=work_pool_name,
+        job_variables=job_variables,
+    )
+    deployment._parameter_openapi_schema = _openapi_for_params(spec.SubmitCrossmatchManualParams)  # noqa: SLF001
+    if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
+        raise RuntimeError("parameter schema for submit-crossmatch-manual is empty")
     return deployment
 
 

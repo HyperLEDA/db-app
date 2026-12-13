@@ -59,7 +59,6 @@ def test_preview_submit_crossmatch_v2_does_not_write(pg_storage: PostgresTestSto
     assert response.total_count == 3
     assert response.new_count == 1
     assert response.existing_count == 1
-    assert response.manual_count == 0
     by_id = {row.record_id: row for row in response.rows}
     assert by_id[new_id].outcome == "new"
     assert by_id[new_id].candidates == []

@@ -10,6 +10,7 @@ from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
 from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
 from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.query import filtered_record_count, filtered_record_sample, filtered_tablesample
 from app.lib.storage import enums, postgres
@@ -90,6 +91,17 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
     ) -> list[dict[str, Any]]:
         return crossmatch_submit_v2.preview_rows(self._storage, decisions)
+
+    def preview_submit_crossmatch_manual(
+        self, selection: crossmatch_submit_manual.SubmitManualSelection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_manual.SubmitManualDecision], int]:
+        table_id = require_table_id(self._storage, selection.table_name)
+        return crossmatch_submit_manual.preview_decisions(self._storage, table_id, selection, sample_size)
+
+    def preview_submit_crossmatch_manual_rows(
+        self, decisions: list[crossmatch_submit_manual.SubmitManualDecision]
+    ) -> list[dict[str, Any]]:
+        return crossmatch_submit_manual.preview_rows(self._storage, decisions)
 
     def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
         pgcs_to_insert = {record_id: pgc for record_id, pgc in pgcs.items() if pgc is not None}

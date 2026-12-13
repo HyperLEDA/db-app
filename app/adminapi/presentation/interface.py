@@ -85,6 +85,18 @@ class Actions(abc.ABC):
         pass
 
     @abc.abstractmethod
+    def start_submit_crossmatch_manual(
+        self, r: spec.StartSubmitCrossmatchManualRequest
+    ) -> spec.StartSubmitCrossmatchManualResponse:
+        pass
+
+    @abc.abstractmethod
+    def preview_submit_crossmatch_manual(
+        self, r: spec.PreviewSubmitCrossmatchManualRequest
+    ) -> spec.PreviewSubmitCrossmatchManualResponse:
+        pass
+
+    @abc.abstractmethod
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
         pass
 

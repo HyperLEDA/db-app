@@ -103,6 +103,16 @@ class Actions(interface.Actions):
     ) -> spec.PreviewSubmitCrossmatchV2Response:
         return self.crossmatch_manager.preview_submit_v2(r)
 
+    def start_submit_crossmatch_manual(
+        self, r: spec.StartSubmitCrossmatchManualRequest
+    ) -> spec.StartSubmitCrossmatchManualResponse:
+        return self.crossmatch_manager.start_submit_manual(r)
+
+    def preview_submit_crossmatch_manual(
+        self, r: spec.PreviewSubmitCrossmatchManualRequest
+    ) -> spec.PreviewSubmitCrossmatchManualResponse:
+        return self.crossmatch_manager.preview_submit_manual(r)
+
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
         return self.crossmatch_manager.set_crossmatch_results(r)
 

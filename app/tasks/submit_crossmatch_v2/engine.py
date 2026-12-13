@@ -21,7 +21,6 @@ def run(
 ) -> None:
     selection = crossmatch_submit_v2.selection_from(
         table_name=params.table_name,
-        include_manual=params.include_manual,
         accept_mode=params.accept_mode,
         rules_mode=params.rules_mode,
         rules=params.rules,
@@ -31,7 +30,6 @@ def run(
     submitted = 0
     new_count = 0
     existing_count = 0
-    manual_count = 0
     eligible = 0
     try:
         plan_started = time.perf_counter()
@@ -46,11 +44,10 @@ def run(
             for start in range(0, eligible, params.batch_size):
                 stop = min(start + params.batch_size, eligible)
                 batch_started = time.perf_counter()
-                batch_new, batch_existing, batch_manual = repo.submit_crossmatch_v2_batch(table_id, start, stop)
-                submitted += batch_new + batch_existing + batch_manual
+                batch_new, batch_existing = repo.submit_crossmatch_v2_batch(table_id, start, stop)
+                submitted += batch_new + batch_existing
                 new_count += batch_new
                 existing_count += batch_existing
-                manual_count += batch_manual
                 elapsed_s = time.perf_counter() - run_started
                 eta_s = round(elapsed_s * (eligible - stop) / stop) if stop < eligible else 0
                 logger.info(
@@ -58,7 +55,6 @@ def run(
                     records_read=stop - start,
                     new=batch_new,
                     existing=batch_existing,
-                    manual=batch_manual,
                     processed=stop,
                     total=eligible,
                     duration_ms=round((time.perf_counter() - batch_started) * 1000, 1),
@@ -71,7 +67,6 @@ def run(
                 {"outcome": "submitted", "count": submitted},
                 {"outcome": "new", "count": new_count},
                 {"outcome": "existing", "count": existing_count},
-                {"outcome": "manual", "count": manual_count},
             ],
             f"Submitted {submitted}/{eligible} records",
         )

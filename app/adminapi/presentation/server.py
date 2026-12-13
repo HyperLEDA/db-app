@@ -141,6 +141,20 @@ class API:
         response = self.actions.preview_submit_crossmatch_v2(request)
         return server.APIOkResponse(data=response)
 
+    def start_submit_crossmatch_manual(
+        self,
+        request: spec.StartSubmitCrossmatchManualRequest,
+    ) -> server.APIOkResponse[spec.StartSubmitCrossmatchManualResponse]:
+        response = self.actions.start_submit_crossmatch_manual(request)
+        return server.APIOkResponse(data=response)
+
+    def preview_submit_crossmatch_manual(
+        self,
+        request: spec.PreviewSubmitCrossmatchManualRequest,
+    ) -> server.APIOkResponse[spec.PreviewSubmitCrossmatchManualResponse]:
+        response = self.actions.preview_submit_crossmatch_manual(request)
+        return server.APIOkResponse(data=response)
+
     def set_crossmatch_results(
         self,
         request: spec.SetCrossmatchResultsRequest,
@@ -532,6 +546,26 @@ For every column that has unit metadata in the database, the request must includ
                 (
                     "Evaluate submit-crossmatch v2 rules on a sample of eligible records "
                     "and return outcomes without writing anything."
+                ),
+                requires_auth=True,
+            ),
+            server.Route(
+                "/v1/tasks/submit-crossmatch-manual",
+                http.HTTPMethod.POST,
+                api.start_submit_crossmatch_manual,
+                "Start submit crossmatch manual",
+                """Start a task that assigns PGCs from a single manual crossmatch choice per record.""",
+                requires_auth=True,
+                audit_action=True,
+            ),
+            server.Route(
+                "/v1/tasks/submit-crossmatch-manual/preview",
+                http.HTTPMethod.POST,
+                api.preview_submit_crossmatch_manual,
+                "Preview submit crossmatch manual",
+                (
+                    "Sample records with a single manual crossmatch choice and return the PGC "
+                    "that would be assigned, without writing anything."
                 ),
                 requires_auth=True,
             ),

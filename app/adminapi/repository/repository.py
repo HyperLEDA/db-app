@@ -11,6 +11,7 @@ from app.adminapi.repository import model as repo_model
 from app.adminapi.repository.layer0 import records, tables
 from app.catalogs import layer1 as layer1_catalogs
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
 from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.storage import enums, postgres
 
@@ -208,6 +209,16 @@ class Repository(postgres.TransactionalPGRepository):
         self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
     ) -> list[dict[str, Any]]:
         return self._layer0_records.preview_submit_crossmatch_v2_rows(decisions)
+
+    def preview_submit_crossmatch_manual(
+        self, selection: crossmatch_submit_manual.SubmitManualSelection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_manual.SubmitManualDecision], int]:
+        return self._layer0_records.preview_submit_crossmatch_manual(selection, sample_size)
+
+    def preview_submit_crossmatch_manual_rows(
+        self, decisions: list[crossmatch_submit_manual.SubmitManualDecision]
+    ) -> list[dict[str, Any]]:
+        return self._layer0_records.preview_submit_crossmatch_manual_rows(decisions)
 
     def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
         return self._layer0_records.merge_pgcs(merges)

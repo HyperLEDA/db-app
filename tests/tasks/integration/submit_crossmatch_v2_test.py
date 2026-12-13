@@ -68,7 +68,6 @@ def test_submit_crossmatch_v2_assigns_and_keeps_history(
             {"outcome": "submitted", "count": 2},
             {"outcome": "new", "count": 1},
             {"outcome": "existing", "count": 1},
-            {"outcome": "manual", "count": 0},
         ]
         candidates = {
             (row["record_id"], row["pgc"])
@@ -89,9 +88,11 @@ def test_submit_crossmatch_v2_assigns_and_keeps_history(
     assert tables[-1][0]["count"] == 0
 
 
-def test_submit_crossmatch_v2_manual_wins(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_submit_crossmatch_v2_skips_manual_choices(
+    pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
     storage = pg_storage.storage
-    table_name = "submit_v2_manual"
+    table_name = "submit_v2_skip_manual"
     record_id = str(uuid4())
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
@@ -107,7 +108,6 @@ def test_submit_crossmatch_v2_manual_wins(pg_storage: PostgresTestStorage, monke
         {
             "table_name": table_name,
             "batch_size": 10,
-            "include_manual": True,
             "accept_mode": "both",
             "rules": {},
         },
@@ -117,10 +117,7 @@ def test_submit_crossmatch_v2_manual_wins(pg_storage: PostgresTestStorage, monke
         task.run()
     finally:
         task.cleanup()
-    assert _pgc(storage, record_id) == 99
-    assert storage.query("SELECT record_id, pgc FROM layer0.crossmatch_choices ORDER BY record_id") == [
-        {"record_id": record_id, "pgc": 99}
-    ]
+    assert _pgc(storage, record_id) is None
 
 
 def test_submit_crossmatch_v2_within_radius_rule(
