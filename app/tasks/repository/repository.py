@@ -15,7 +15,10 @@ from app.catalogs import layer0, layer1, layer2, table_statistics
 from app.lib import concurrency
 from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.models import ParameterMatches
 from app.lib.physics import photometry as phys
 from app.lib.storage import enums, mapping, postgres
@@ -1458,6 +1461,42 @@ class Repository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
+        with self._crossmatch_cursor("crossmatch_input", query, table_id, radius_deg, bulk=bulk) as source:
+            yield source
+
+    @contextlib.contextmanager
+    def select_crossmatch_source(
+        self,
+        table_id: int,
+        table_name: str,
+        row_filter: sql.Composable | None,
+        pgc_column: str | None,
+        radius_deg: float,
+        record_count: int,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> Generator[CrossmatchSource]:
+        bulk = record_count > crossmatch_query.BULK_THRESHOLD
+        query = crossmatch_query.select_crossmatch_input(
+            crossmatch_query.table_records(table_name, row_filter, pgc_column),
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+            bulk=bulk,
+        )
+        with self._crossmatch_cursor("select_crossmatch_input", query, table_id, radius_deg, bulk=bulk) as source:
+            yield source
+
+    @contextlib.contextmanager
+    def _crossmatch_cursor(
+        self,
+        name: str,
+        query: sql.Composable,
+        table_id: int,
+        radius_deg: float,
+        *,
+        bulk: bool,
+    ) -> Generator[CrossmatchSource]:
         with self._storage.get_pool().connection() as conn:
             # Index lookups by record_id are random disk reads; hash joins over sequential scans are far cheaper
             # for whole tables. WITH HOLD materializes the result at commit so no snapshot is held while batching.
@@ -1468,7 +1507,7 @@ class Repository(postgres.TransactionalPGRepository):
                 conn.execute("SET LOCAL jit = off")
                 # RA above 180 deg is valid but makes PostGIS emit a NOTICE per row when casting to geography.
                 conn.execute("SET LOCAL client_min_messages = warning")
-                cursor = conn.cursor("crossmatch_input", withhold=True)
+                cursor = conn.cursor(name, withhold=True)
                 cursor.execute(query, {"table_id": table_id, "radius": radius_deg})
             try:
                 yield CrossmatchSource(cursor)
@@ -1503,6 +1542,54 @@ class Repository(postgres.TransactionalPGRepository):
         with self._storage.get_connection().transaction():
             return crossmatch_submit.submit_plan_batch(self._storage, table_id, start, stop)
 
+    @contextlib.contextmanager
+    def submit_crossmatch_v2_plan(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, batch_size: int
+    ) -> Generator[tuple[int, int]]:
+        with self._storage.get_pool().connection() as conn:
+            self._storage.set_thread_conn(conn)
+            try:
+                conn.execute("SET jit = off")
+                with conn.transaction():
+                    table_id = layer0.require_table_id(self._storage, selection.table_name)
+                    conn.execute("SET LOCAL enable_nestloop = off")
+                    total = crossmatch_submit_v2.create_submit_plan(self._storage, table_id, selection, batch_size)
+                yield table_id, total
+            finally:
+                try:
+                    crossmatch_submit_v2.drop_submit_plan(self._storage)
+                    conn.execute("RESET jit")
+                finally:
+                    self._storage.set_thread_conn(None)
+
+    def submit_crossmatch_v2_batch(self, table_id: int, start: int, stop: int) -> tuple[int, int]:
+        with self._storage.get_connection().transaction():
+            return crossmatch_submit_v2.submit_plan_batch(self._storage, table_id, start, stop)
+
+    @contextlib.contextmanager
+    def submit_crossmatch_manual_plan(
+        self, selection: crossmatch_submit_manual.SubmitManualSelection
+    ) -> Generator[tuple[int, int]]:
+        with self._storage.get_pool().connection() as conn:
+            self._storage.set_thread_conn(conn)
+            try:
+                conn.execute("SET jit = off")
+                with conn.transaction():
+                    table_id = layer0.require_table_id(self._storage, selection.table_name)
+                    conn.execute("SET LOCAL enable_nestloop = off")
+                    total = crossmatch_submit_manual.create_submit_plan(self._storage, table_id, selection)
+                yield table_id, total
+            finally:
+                try:
+                    crossmatch_submit_manual.drop_submit_plan(self._storage)
+                    conn.execute("RESET jit")
+                finally:
+                    self._storage.set_thread_conn(None)
+
+    def submit_crossmatch_manual_batch(self, table_id: int, start: int, stop: int) -> tuple[int, int]:
+        with self._storage.get_connection().transaction():
+            return crossmatch_submit_manual.submit_plan_batch(self._storage, table_id, start, stop)
+
     def set_crossmatch_results(
         self,
         table_id: int,
@@ -1512,6 +1599,13 @@ class Repository(postgres.TransactionalPGRepository):
             return
         with self.with_tx():
             crossmatch_data.write_crossmatch_rows(self._storage, rows)
+            layer0.touch_tables(self._storage, [table_id])
+
+    def set_crossmatch_candidates(self, table_id: int, rows: Sequence[tuple[str, Sequence[int]]]) -> None:
+        if not rows:
+            return
+        with self.with_tx():
+            crossmatch_selection.write_candidate_rows(self._storage, rows)
             layer0.touch_tables(self._storage, [table_id])
 
 

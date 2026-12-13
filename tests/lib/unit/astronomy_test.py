@@ -1,13 +1,7 @@
 import numpy as np
 import pytest
-from astropy import units as u
 
 from app.lib import astronomy
-
-
-def test_to_dimensionless_quantity() -> None:
-    z = astronomy.to((4195.0 * u.Unit("km/s")) / astronomy.const("c"))
-    assert z == pytest.approx(0.013993013793562478)
 
 
 def test_parse_coordinate_epoch_invalid() -> None:

@@ -99,6 +99,20 @@ class API:
         response = self.actions.preview_crossmatch(request)
         return server.APIOkResponse(data=response)
 
+    def start_select_crossmatch(
+        self,
+        request: spec.StartSelectCrossmatchRequest,
+    ) -> server.APIOkResponse[spec.StartSelectCrossmatchResponse]:
+        response = self.actions.start_select_crossmatch(request)
+        return server.APIOkResponse(data=response)
+
+    def preview_select_crossmatch(
+        self,
+        request: spec.PreviewSelectCrossmatchRequest,
+    ) -> server.APIOkResponse[spec.PreviewSelectCrossmatchResponse]:
+        response = self.actions.preview_select_crossmatch(request)
+        return server.APIOkResponse(data=response)
+
     def start_submit_crossmatch(
         self,
         request: spec.StartSubmitCrossmatchRequest,
@@ -111,6 +125,34 @@ class API:
         request: spec.PreviewSubmitCrossmatchRequest,
     ) -> server.APIOkResponse[spec.PreviewSubmitCrossmatchResponse]:
         response = self.actions.preview_submit_crossmatch(request)
+        return server.APIOkResponse(data=response)
+
+    def start_submit_crossmatch_v2(
+        self,
+        request: spec.StartSubmitCrossmatchV2Request,
+    ) -> server.APIOkResponse[spec.StartSubmitCrossmatchV2Response]:
+        response = self.actions.start_submit_crossmatch_v2(request)
+        return server.APIOkResponse(data=response)
+
+    def preview_submit_crossmatch_v2(
+        self,
+        request: spec.PreviewSubmitCrossmatchV2Request,
+    ) -> server.APIOkResponse[spec.PreviewSubmitCrossmatchV2Response]:
+        response = self.actions.preview_submit_crossmatch_v2(request)
+        return server.APIOkResponse(data=response)
+
+    def start_submit_crossmatch_manual(
+        self,
+        request: spec.StartSubmitCrossmatchManualRequest,
+    ) -> server.APIOkResponse[spec.StartSubmitCrossmatchManualResponse]:
+        response = self.actions.start_submit_crossmatch_manual(request)
+        return server.APIOkResponse(data=response)
+
+    def preview_submit_crossmatch_manual(
+        self,
+        request: spec.PreviewSubmitCrossmatchManualRequest,
+    ) -> server.APIOkResponse[spec.PreviewSubmitCrossmatchManualResponse]:
+        response = self.actions.preview_submit_crossmatch_manual(request)
         return server.APIOkResponse(data=response)
 
     def set_crossmatch_results(
@@ -451,6 +493,23 @@ For every column that has unit metadata in the database, the request must includ
                 requires_auth=True,
             ),
             server.Route(
+                "/v1/tasks/select-crossmatch",
+                http.HTTPMethod.POST,
+                api.start_select_crossmatch,
+                "Start select crossmatch",
+                """Start a task that collects candidate PGCs for records in a layer 0 table.""",
+                requires_auth=True,
+                audit_action=True,
+            ),
+            server.Route(
+                "/v1/tasks/select-crossmatch/preview",
+                http.HTTPMethod.POST,
+                api.preview_select_crossmatch,
+                "Preview select crossmatch",
+                ("Collect candidate PGCs for a random sample of records in a layer 0 table without writing anything."),
+                requires_auth=True,
+            ),
+            server.Route(
                 "/v1/tasks/submit-crossmatch",
                 http.HTTPMethod.POST,
                 api.start_submit_crossmatch,
@@ -467,6 +526,46 @@ For every column that has unit metadata in the database, the request must includ
                 (
                     "Count crossmatch records with at most one candidate that would be assigned a PGC, "
                     "and return a sample, without writing anything."
+                ),
+                requires_auth=True,
+            ),
+            server.Route(
+                "/v2/tasks/submit-crossmatch",
+                http.HTTPMethod.POST,
+                api.start_submit_crossmatch_v2,
+                "Start submit crossmatch v2",
+                """Start a task that assigns PGCs from crossmatch candidates using a rules engine.""",
+                requires_auth=True,
+                audit_action=True,
+            ),
+            server.Route(
+                "/v2/tasks/submit-crossmatch/preview",
+                http.HTTPMethod.POST,
+                api.preview_submit_crossmatch_v2,
+                "Preview submit crossmatch v2",
+                (
+                    "Evaluate submit-crossmatch v2 rules on a sample of eligible records "
+                    "and return outcomes without writing anything."
+                ),
+                requires_auth=True,
+            ),
+            server.Route(
+                "/v1/tasks/submit-crossmatch-manual",
+                http.HTTPMethod.POST,
+                api.start_submit_crossmatch_manual,
+                "Start submit crossmatch manual",
+                """Start a task that assigns PGCs from a single manual crossmatch choice per record.""",
+                requires_auth=True,
+                audit_action=True,
+            ),
+            server.Route(
+                "/v1/tasks/submit-crossmatch-manual/preview",
+                http.HTTPMethod.POST,
+                api.preview_submit_crossmatch_manual,
+                "Preview submit crossmatch manual",
+                (
+                    "Sample records with a single manual crossmatch choice and return the PGC "
+                    "that would be assigned, without writing anything."
                 ),
                 requires_auth=True,
             ),

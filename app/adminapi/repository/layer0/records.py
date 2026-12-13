@@ -5,9 +5,13 @@ from typing import Any
 from psycopg import sql
 
 from app.catalogs.layer0 import rawdata_table, require_table_id, touch_pgcs
+from app.lib.crossmatch import choices as crossmatch_choices
 from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.query import filtered_record_count, filtered_record_sample, filtered_tablesample
 from app.lib.storage import enums, postgres
 
@@ -45,7 +49,10 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             return
         with self.with_tx():
             with rawdata_table(self._storage, record_ids=[record_id for record_id, _, _ in rows]):
+                choice_rows = [(record_id, candidates) for record_id, _, candidates in rows]
                 crossmatch_data.write_crossmatch_rows(self._storage, rows)
+                crossmatch_selection.write_candidate_rows(self._storage, choice_rows)
+                crossmatch_choices.write_choice_rows(self._storage, choice_rows)
 
     def assign_record_pgcs(self, record_ids: list[str]) -> None:
         if not record_ids:
@@ -73,6 +80,28 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
                     return 0.0
                 return round(100.0 * passing / scanned, 1)
             percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
+
+    def preview_submit_crossmatch_v2(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float, int]:
+        table_id = require_table_id(self._storage, selection.table_name)
+        return crossmatch_submit_v2.preview_decisions(self._storage, table_id, selection, sample_size)
+
+    def preview_submit_crossmatch_v2_rows(
+        self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
+    ) -> list[dict[str, Any]]:
+        return crossmatch_submit_v2.preview_rows(self._storage, decisions)
+
+    def preview_submit_crossmatch_manual(
+        self, selection: crossmatch_submit_manual.SubmitManualSelection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_manual.SubmitManualDecision], int]:
+        table_id = require_table_id(self._storage, selection.table_name)
+        return crossmatch_submit_manual.preview_decisions(self._storage, table_id, selection, sample_size)
+
+    def preview_submit_crossmatch_manual_rows(
+        self, decisions: list[crossmatch_submit_manual.SubmitManualDecision]
+    ) -> list[dict[str, Any]]:
+        return crossmatch_submit_manual.preview_rows(self._storage, decisions)
 
     def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
         pgcs_to_insert = {record_id: pgc for record_id, pgc in pgcs.items() if pgc is not None}
@@ -220,6 +249,32 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
+        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+
+    def fetch_select_crossmatch_inputs(
+        self,
+        table_name: str,
+        record_ids: list[str],
+        pgc_column: str | None,
+        radius_deg: float,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> list[dict[str, Any]]:
+        if not record_ids:
+            return []
+        bulk = len(record_ids) > crossmatch_query.BULK_THRESHOLD
+        query = crossmatch_query.select_crossmatch_input(
+            crossmatch_query.id_records(table_name, pgc_column),
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+            bulk=bulk,
+        )
+        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+
+    def _fetch_crossmatch_input_rows(
+        self, query: sql.Composable, record_ids: list[str], radius_deg: float, *, bulk: bool
+    ) -> list[dict[str, Any]]:
         if bulk or len(record_ids) < _CROSSMATCH_INPUT_MIN_CHUNK * 2:
             return self._fetch_crossmatch_inputs(query, record_ids, radius_deg, bulk=bulk)
 

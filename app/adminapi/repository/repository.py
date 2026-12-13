@@ -11,6 +11,8 @@ from app.adminapi.repository import model as repo_model
 from app.adminapi.repository.layer0 import records, tables
 from app.catalogs import layer1 as layer1_catalogs
 from app.lib.crossmatch import submit as crossmatch_submit
+from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
+from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.storage import enums, postgres
 
 
@@ -181,6 +183,25 @@ class Repository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
         )
 
+    def fetch_select_crossmatch_inputs(
+        self,
+        table_name: str,
+        record_ids: list[str],
+        pgc_column: str | None,
+        radius_deg: float,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> list[dict[str, Any]]:
+        return self._layer0_records.fetch_select_crossmatch_inputs(
+            table_name,
+            record_ids,
+            pgc_column,
+            radius_deg,
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+        )
+
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
         return self._layer0_records.layer2_pgcs(pgcs)
 
@@ -197,6 +218,26 @@ class Repository(postgres.TransactionalPGRepository):
 
     def estimate_submit_eligible_percent(self, selection: crossmatch_submit.SubmitSelection) -> float:
         return self._layer0_records.estimate_submit_eligible_percent(selection)
+
+    def preview_submit_crossmatch_v2(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float, int]:
+        return self._layer0_records.preview_submit_crossmatch_v2(selection, sample_size)
+
+    def preview_submit_crossmatch_v2_rows(
+        self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
+    ) -> list[dict[str, Any]]:
+        return self._layer0_records.preview_submit_crossmatch_v2_rows(decisions)
+
+    def preview_submit_crossmatch_manual(
+        self, selection: crossmatch_submit_manual.SubmitManualSelection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_manual.SubmitManualDecision], int]:
+        return self._layer0_records.preview_submit_crossmatch_manual(selection, sample_size)
+
+    def preview_submit_crossmatch_manual_rows(
+        self, decisions: list[crossmatch_submit_manual.SubmitManualDecision]
+    ) -> list[dict[str, Any]]:
+        return self._layer0_records.preview_submit_crossmatch_manual_rows(decisions)
 
     def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
         return self._layer0_records.merge_pgcs(merges)

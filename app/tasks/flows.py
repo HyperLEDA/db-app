@@ -20,7 +20,10 @@ from app.lib import formula, structlog_config, tracing
 from app.specs import adminapi as spec
 from app.tasks import interface, structured_upload
 from app.tasks.crossmatch.task import CrossmatchTask
+from app.tasks.select_crossmatch.task import SelectCrossmatchTask
 from app.tasks.submit_crossmatch.task import SubmitCrossmatchTask
+from app.tasks.submit_crossmatch_manual.task import SubmitCrossmatchManualTask
+from app.tasks.submit_crossmatch_v2.task import SubmitCrossmatchV2Task
 
 _tracer = trace.get_tracer("tasks")
 
@@ -92,6 +95,12 @@ def deployment_job_variables(
         for key, value in env.items()
         if key in {"PREFECT_API_URL", "LOG_LEVEL"} or key.startswith(("STORAGE_", "FIELDAPI_", "TRACING_"))
     }
+    docker_host = env.get("TASKS_DOCKER_HOST", "").strip()
+    if docker_host:
+        job_env = {
+            key: value.replace("localhost", docker_host).replace("127.0.0.1", docker_host)
+            for key, value in job_env.items()
+        }
     return {
         "image": worker.image,
         "name": f"{worker.docker_container_prefix}-{{{{ ctx.flow_run.name }}}}",
@@ -325,46 +334,70 @@ def refresh_table_stats() -> None:
     _execute_task(task, "refresh-table-stats", {"task.name": "refresh-table-stats"})
 
 
-def run_crossmatch(params: Mapping[str, Any]) -> None:
-    log = _flow_logger()
-    task = CrossmatchTask(log, params)
-    _execute_task(task, "tasks.crossmatch", {"task.table_name": str(params.get("table_name", ""))})
-
-
 @flow(
     log_prints=False,
     name="Crossmatch",
     description="Cross-identify records in a layer 0 table against layer 2 objects.",
-    validate_parameters=False,
 )
-def crossmatch(params: dict[str, Any]) -> None:
-    run_crossmatch(params)
-
-
-def run_submit_crossmatch(params: Mapping[str, Any]) -> None:
+def crossmatch(params: spec.CrossmatchParams) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = SubmitCrossmatchTask(log, params)
-    _execute_task(task, "tasks.submit_crossmatch", {"task.table_name": str(params.get("table_name", ""))})
+    task = CrossmatchTask(log, payload)
+    _execute_task(task, "tasks.crossmatch", {"task.table_name": params.table_name})
+
+
+@flow(
+    log_prints=False,
+    name="Select crossmatch",
+    description="Collect candidate PGCs for records in a layer 0 table against layer 2 objects.",
+)
+def select_crossmatch(params: spec.SelectCrossmatchParams) -> None:
+    payload = params.model_dump()
+    log = _flow_logger()
+    task = SelectCrossmatchTask(log, payload)
+    _execute_task(task, "tasks.select_crossmatch", {"task.table_name": params.table_name})
 
 
 @flow(
     log_prints=False,
     name="Submit crossmatch",
-    validate_parameters=False,
 )
-def submit_crossmatch(params: dict[str, Any]) -> None:
-    run_submit_crossmatch(params)
-
-
-def run_structured_upload(catalog: layer1.Catalog, params: Mapping[str, Any]) -> None:
+def submit_crossmatch(params: spec.SubmitCrossmatchParams) -> None:
+    payload = params.model_dump()
     log = _flow_logger()
-    task = structured_upload.StructuredCatalogUploadTask(log, catalog, params)
-    _execute_task(task, "tasks.structured_upload", {"task.catalog": catalog.value})
+    task = SubmitCrossmatchTask(log, payload)
+    _execute_task(task, "tasks.submit_crossmatch", {"task.table_name": params.table_name})
+
+
+@flow(
+    log_prints=False,
+    name="Submit crossmatch v2",
+    description="Assign PGCs from crossmatch candidates using a rules engine.",
+)
+def submit_crossmatch_v2(params: spec.SubmitCrossmatchV2Params) -> None:
+    payload = params.model_dump()
+    log = _flow_logger()
+    task = SubmitCrossmatchV2Task(log, payload)
+    _execute_task(task, "tasks.submit_crossmatch_v2", {"task.table_name": params.table_name})
+
+
+@flow(
+    log_prints=False,
+    name="Submit crossmatch manual",
+    description="Assign PGCs from a single manual crossmatch choice per record.",
+)
+def submit_crossmatch_manual(params: spec.SubmitCrossmatchManualParams) -> None:
+    payload = params.model_dump()
+    log = _flow_logger()
+    task = SubmitCrossmatchManualTask(log, payload)
+    _execute_task(task, "tasks.submit_crossmatch_manual", {"task.table_name": params.table_name})
 
 
 def _structured_upload_flow(catalog: layer1.Catalog) -> Flow:
     def run_upload(params: dict[str, Any]) -> None:
-        run_structured_upload(catalog, params)
+        log = _flow_logger()
+        task = structured_upload.StructuredCatalogUploadTask(log, catalog, params)
+        _execute_task(task, "tasks.structured_upload", {"task.catalog": catalog.value})
 
     run_upload.__qualname__ = f"structured_upload_{catalog.value}"
     run_upload.__name__ = run_upload.__qualname__
@@ -393,7 +426,10 @@ FLOWS_BY_NAME: dict[str, Flow] = {
     "layer2-orphan-cleanup": layer2_orphan_cleanup,
     "refresh-table-stats": refresh_table_stats,
     "crossmatch": crossmatch,
+    "select-crossmatch": select_crossmatch,
     "submit-crossmatch": submit_crossmatch,
+    "submit-crossmatch-v2": submit_crossmatch_v2,
+    "submit-crossmatch-manual": submit_crossmatch_manual,
 }
 
 
@@ -427,35 +463,42 @@ def build_deployments(
             )
     for schema in catalog_schemas:
         deployments.append(_catalog_deployment(schema, environ, worker.work_pool_name, job_variables))
-    deployments.append(_crossmatch_deployment(worker.work_pool_name, job_variables))
-    deployments.append(_submit_crossmatch_deployment(worker.work_pool_name, job_variables))
+    deployments.append(
+        crossmatch.to_deployment(
+            name="crossmatch",
+            work_pool_name=worker.work_pool_name,
+            job_variables=job_variables,
+        )
+    )
+    deployments.append(
+        select_crossmatch.to_deployment(
+            name="select-crossmatch",
+            work_pool_name=worker.work_pool_name,
+            job_variables=job_variables,
+        )
+    )
+    deployments.append(
+        submit_crossmatch.to_deployment(
+            name="submit-crossmatch",
+            work_pool_name=worker.work_pool_name,
+            job_variables=job_variables,
+        )
+    )
+    deployments.append(
+        submit_crossmatch_v2.to_deployment(
+            name="submit-crossmatch-v2",
+            work_pool_name=worker.work_pool_name,
+            job_variables=job_variables,
+        )
+    )
+    deployments.append(
+        submit_crossmatch_manual.to_deployment(
+            name="submit-crossmatch-manual",
+            work_pool_name=worker.work_pool_name,
+            job_variables=job_variables,
+        )
+    )
     return deployments
-
-
-def _crossmatch_deployment(work_pool_name: str, job_variables: dict[str, Any]) -> RunnerDeployment:
-    deployment = crossmatch.to_deployment(
-        name="crossmatch",
-        enforce_parameter_schema=True,
-        work_pool_name=work_pool_name,
-        job_variables=job_variables,
-    )
-    deployment._parameter_openapi_schema = _openapi_for_params(spec.CrossmatchParams)  # noqa: SLF001
-    if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
-        raise RuntimeError("parameter schema for crossmatch is empty")
-    return deployment
-
-
-def _submit_crossmatch_deployment(work_pool_name: str, job_variables: dict[str, Any]) -> RunnerDeployment:
-    deployment = submit_crossmatch.to_deployment(
-        name="submit-crossmatch",
-        enforce_parameter_schema=True,
-        work_pool_name=work_pool_name,
-        job_variables=job_variables,
-    )
-    deployment._parameter_openapi_schema = _openapi_for_params(spec.SubmitCrossmatchParams)  # noqa: SLF001
-    if not deployment._parameter_openapi_schema.properties:  # noqa: SLF001
-        raise RuntimeError("parameter schema for submit-crossmatch is empty")
-    return deployment
 
 
 def _catalog_deployment(
