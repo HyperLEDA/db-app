@@ -1,5 +1,7 @@
 from typing import final
 
+import psycopg
+
 from app.adminapi import clients, repository
 from app.adminapi.domain import (
     catalogs,
@@ -12,9 +14,10 @@ from app.adminapi.domain import (
 )
 from app.adminapi.presentation import interface
 from app.lib.tap import types as tap_types
+from app.lib.web import errors
 from app.specs import adminapi as spec
 
-_ADMIN_TAP_SYNC_QUERY_TIMEOUT_SECONDS = 60
+_ADMIN_TAP_SYNC_QUERY_TIMEOUT_SECONDS = 120
 
 
 def _json_cell(value: object) -> object:
@@ -123,11 +126,14 @@ class Actions(interface.Actions):
         return self.pgc_manager.merge_pgcs(r)
 
     def tap_sync(self, request: spec.TAPSyncRequest) -> spec.TAPSyncResponse:
-        result = self._repo.query_with_metadata(
-            request.query,
-            request.maxrec,
-            timeout_seconds=_ADMIN_TAP_SYNC_QUERY_TIMEOUT_SECONDS,
-        )
+        try:
+            result = self._repo.query_with_metadata(
+                request.query,
+                request.maxrec,
+                timeout_seconds=_ADMIN_TAP_SYNC_QUERY_TIMEOUT_SECONDS,
+            )
+        except psycopg.Error as e:
+            raise errors.RuleValidationError(str(e)) from e
         columns: list[spec.TAPVOTableColumn] = []
         for col in result.columns:
             datatype = tap_types.python_to_tap_datatype(col.sample_value)
