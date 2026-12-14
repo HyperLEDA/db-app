@@ -1,23 +1,53 @@
-from collections import defaultdict
-from collections.abc import Mapping, Sequence
+import contextlib
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 
+from psycopg import rows as pg_rows
 from psycopg import sql
 
+from app.lib.crossmatch import matching as crossmatch_matching
 from app.lib.crossmatch import rules as crossmatch_rules
-from app.lib.crossmatch.matching import angular_distance_deg
-from app.lib.crossmatch.rules.base import SubmitRule
-from app.lib.crossmatch.submit import (
-    PREWARM_THRESHOLD,
-    SUBMIT_PLAN_BATCH,
-    AssignRecordPgcsPreconditionError,
-    _prewarm,
-    drop_submit_plan,
-)
 from app.lib.storage import postgres, sql_row_filter
 
 Outcome = Literal["new", "existing"]
+
+_WRITE_BATCH_SQL = """
+WITH new_targets AS (
+    SELECT
+        r.id AS record_id,
+        nextval(pg_get_serial_sequence('common.pgc', 'id'))::int AS pgc
+    FROM unnest(%s::text[]) AS n(record_id)
+    JOIN layer0.records r ON r.id = n.record_id
+    WHERE r.pgc IS NULL
+    ORDER BY r.id
+),
+minted AS (
+    INSERT INTO common.pgc (id)
+    SELECT pgc FROM new_targets
+),
+assignments AS (
+    SELECT record_id, pgc, true AS is_new FROM new_targets
+    UNION ALL
+    SELECT e.record_id, e.pgc, false AS is_new
+    FROM unnest(%s::text[], %s::int[]) AS e(record_id, pgc)
+),
+updated AS (
+    UPDATE layer0.records r
+    SET pgc = a.pgc
+    FROM assignments a
+    WHERE r.id = a.record_id AND r.pgc IS NULL
+    RETURNING r.pgc, a.is_new
+),
+changes AS (
+    INSERT INTO common.pgc_changes (pgc)
+    SELECT DISTINCT pgc FROM updated
+)
+SELECT
+    COUNT(*) FILTER (WHERE is_new)::int AS new,
+    COUNT(*) FILTER (WHERE NOT is_new)::int AS existing
+FROM updated
+"""
 
 
 @dataclass(frozen=True)
@@ -25,7 +55,7 @@ class SubmitV2Selection:
     table_name: str
     accept_mode: crossmatch_rules.AcceptMode
     rules_mode: crossmatch_rules.RulesMode
-    rules: tuple[tuple[str, SubmitRule], ...]
+    rules: tuple[tuple[str, crossmatch_rules.SubmitRule], ...]
     row_filter: sql.Composable | None = None
 
 
@@ -36,6 +66,50 @@ class SubmitV2Decision:
     pgc: int | None
     candidates: list[int]
     rules: dict[str, bool] | None
+
+
+class SubmitV2Source:
+    def __init__(
+        self,
+        rows_iter: Iterator[crossmatch_rules.PairTuple],
+        deps: frozenset[crossmatch_rules.RuleDep],
+    ) -> None:
+        self._rows_iter = rows_iter
+        self._deps = deps
+        self._pending: crossmatch_rules.PairTuple | None = None
+        self._exhausted = False
+
+    def fetch(self, batch_size: int) -> tuple[list[str], crossmatch_rules.PairBatch] | None:
+        if self._exhausted:
+            return None
+
+        record_ids: list[str] = []
+        pair_rows: list[crossmatch_rules.PairTuple] = []
+        current_id: str | None = None
+
+        if self._pending is not None:
+            row = self._pending
+            self._pending = None
+            current_id = row[0]
+            record_ids.append(current_id)
+            if row[1] is not None:
+                pair_rows.append(row)
+
+        for row in self._rows_iter:
+            record_id = row[0]
+            if record_id != current_id:
+                if len(record_ids) >= batch_size:
+                    self._pending = row
+                    return record_ids, crossmatch_rules.tuples_to_pair_batch(pair_rows, self._deps)
+                current_id = record_id
+                record_ids.append(record_id)
+            if row[1] is not None:
+                pair_rows.append(row)
+
+        self._exhausted = True
+        if not record_ids:
+            return None
+        return record_ids, crossmatch_rules.tuples_to_pair_batch(pair_rows, self._deps)
 
 
 def selection_from(
@@ -56,6 +130,76 @@ def selection_from(
     )
 
 
+@contextlib.contextmanager
+def stream_table_pairs(
+    storage: postgres.PgStorage,
+    table_id: int,
+    selection: SubmitV2Selection,
+    *,
+    bulk: bool,
+) -> Generator[SubmitV2Source]:
+    rule_objs = [rule for _, rule in selection.rules]
+    deps = crossmatch_rules.union_deps(rule_objs)
+    select_query = crossmatch_rules.table_pairs_query(
+        selection.table_name,
+        selection.row_filter,
+        rule_objs,
+        bulk=bulk,
+    )
+    copy_query = sql.SQL("COPY ({query}) TO STDOUT (FORMAT BINARY)").format(query=select_query)
+    col_types = crossmatch_rules.pair_copy_types(deps)
+
+    with storage.get_pool().connection() as conn:
+        with conn.transaction():
+            conn.execute("SET LOCAL TRANSACTION READ ONLY")
+            # Disable LLVM JIT: compiling multi-join plans takes ~2-3s of CPU overhead for zero gain here.
+            conn.execute("SET LOCAL jit = off")
+            if bulk:
+                # Hash joins over parallel sequential scans avoid millions of random B-tree probes on whole tables.
+                conn.execute("SET LOCAL enable_nestloop = off")
+                conn.execute("SET LOCAL work_mem = '64MB'")
+            with conn.cursor(row_factory=pg_rows.tuple_row) as cur:
+                with cur.copy(copy_query, params=[table_id]) as copy:
+                    copy.set_types(col_types)
+                    yield SubmitV2Source(copy.rows(), deps)
+
+
+def evaluate_batch(
+    selection: SubmitV2Selection,
+    record_ids: Sequence[str],
+    pair_batch: crossmatch_rules.PairBatch,
+) -> tuple[list[str], list[tuple[str, int]]]:
+    combined, _ = crossmatch_rules.evaluate_rules(pair_batch, selection.rules, selection.rules_mode)
+    survivors = crossmatch_rules.surviving_by_record(pair_batch, combined)
+
+    new_ids: list[str] = []
+    existing_pairs: list[tuple[str, int]] = []
+    for record_id in record_ids:
+        surviving = survivors.get(record_id, [])
+        outcome = crossmatch_rules.accept_outcome(len(surviving), selection.accept_mode)
+        if outcome == "new":
+            new_ids.append(record_id)
+        elif outcome == "existing":
+            existing_pairs.append((record_id, surviving[0]))
+    return new_ids, existing_pairs
+
+
+def write_submitted_batch(
+    storage: postgres.PgStorage,
+    new_ids: Sequence[str],
+    existing_pairs: Sequence[tuple[str, int]],
+) -> tuple[int, int]:
+    if not new_ids and not existing_pairs:
+        return 0, 0
+
+    existing_ids = [record_id for record_id, _ in existing_pairs]
+    existing_pgcs = [pgc for _, pgc in existing_pairs]
+    storage.exec("SET LOCAL synchronous_commit = off")
+    storage.exec("SET LOCAL jit = off")
+    row = storage.query_one(_WRITE_BATCH_SQL, params=[list(new_ids), existing_ids, existing_pgcs])
+    return int(row["new"]), int(row["existing"])
+
+
 def decide_records(
     storage: postgres.PgStorage,
     selection: SubmitV2Selection,
@@ -64,26 +208,21 @@ def decide_records(
     if not record_ids:
         return []
 
-    candidates_by_record = _load_candidates(storage, record_ids)
-
     rule_objs = [rule for _, rule in selection.rules]
-    auto_ids = [record_id for record_id in record_ids if record_id in candidates_by_record]
-    batch = crossmatch_rules.load_pair_batch(storage, selection.table_name, auto_ids, rule_objs)
+    candidates_by_record, batch = crossmatch_rules.load_records_pairs(
+        storage, selection.table_name, record_ids, rule_objs
+    )
     combined, per_rule = crossmatch_rules.evaluate_rules(batch, selection.rules, selection.rules_mode)
     survivors = crossmatch_rules.surviving_by_record(batch, combined)
-    candidates_present = {str(rid) for rid in batch.record_ids}
+    pair_index = crossmatch_rules.build_pair_index(batch) if per_rule else {}
 
     decisions: list[SubmitV2Decision] = []
     for record_id in record_ids:
-        if record_id not in candidates_by_record:
+        initial = candidates_by_record.get(record_id)
+        if initial is None:
             continue
 
-        initial = candidates_by_record[record_id]
-        if not initial and record_id not in candidates_present:
-            surviving: list[int] = []
-        else:
-            surviving = survivors.get(record_id, [])
-
+        surviving = survivors.get(record_id, []) if initial else []
         outcome_name = crossmatch_rules.accept_outcome(len(surviving), selection.accept_mode)
         if outcome_name is None:
             continue
@@ -96,34 +235,10 @@ def decide_records(
                 outcome=auto_outcome,
                 pgc=pgc,
                 candidates=initial,
-                rules=crossmatch_rules.rule_pass_for_survivor(batch, pgc, record_id, per_rule),
+                rules=crossmatch_rules.rule_pass_for_survivor(pgc, record_id, per_rule, pair_index),
             )
         )
     return decisions
-
-
-def _load_candidates(storage: postgres.PgStorage, record_ids: Sequence[str]) -> dict[str, list[int]]:
-    rows = storage.query(
-        """
-        SELECT record_id::text AS record_id, pgc
-        FROM layer0.crossmatch_candidates
-        WHERE record_id = ANY(%s)
-        ORDER BY record_id, pgc NULLS FIRST
-        """,
-        params=[list(record_ids)],
-    )
-    result: dict[str, list[int]] = defaultdict(list)
-    seen_null: set[str] = set()
-    for row in rows:
-        record_id = str(row["record_id"])
-        if row["pgc"] is None:
-            seen_null.add(record_id)
-            result.setdefault(record_id, [])
-            continue
-        result[record_id].append(int(row["pgc"]))
-    for record_id in seen_null:
-        result.setdefault(record_id, [])
-    return dict(result)
 
 
 def eligible_record_ids_query(table_id: int, selection: SubmitV2Selection) -> sql.Composed:
@@ -134,14 +249,68 @@ def eligible_record_ids_query(table_id: int, selection: SubmitV2Selection) -> sq
     ]
     if selection.row_filter is not None:
         raw_join = sql.SQL("JOIN {raw} raw ON raw.{id_col} = r.id").format(
-            raw=sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(selection.table_name)),
+            raw=sql.Identifier("rawdata", selection.table_name),
             id_col=sql.Identifier("hyperleda_internal_id"),
         )
         predicates.append(selection.row_filter)
 
-    auto = sql.SQL(
+    return sql.SQL(
         """
-        SELECT r.id::text AS record_id, r.ctid AS rid
+        SELECT r.id::text AS record_id
+        FROM layer0.records r
+        {raw_join}
+        WHERE {predicates}
+          AND EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id)
+          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)
+        ORDER BY r.id
+        """
+    ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
+
+
+def _query_read_only_no_jit(
+    storage: postgres.PgStorage,
+    query: sql.Composed,
+    params: Sequence[object] | None = None,
+) -> list[dict[str, object]]:
+    conn = storage.get_thread_conn()
+    if conn is not None:
+        with conn.transaction():
+            conn.execute("SET LOCAL jit = off")
+            with conn.cursor() as cur:
+                cur.execute(query, params)
+                return list(cur.fetchall())
+    with storage.get_pool().connection() as pooled_conn:
+        with pooled_conn.transaction():
+            pooled_conn.execute("SET LOCAL TRANSACTION READ ONLY")
+            pooled_conn.execute("SET LOCAL jit = off")
+            with pooled_conn.cursor() as cur:
+                cur.execute(query, params)
+                return list(cur.fetchall())
+
+
+def sample_eligible_record_ids(
+    storage: postgres.PgStorage, table_id: int, selection: SubmitV2Selection, limit: int
+) -> list[str]:
+    query = sql.SQL("{base} LIMIT %s").format(base=eligible_record_ids_query(table_id, selection))
+    rows = _query_read_only_no_jit(storage, query, params=[limit])
+    return [str(row["record_id"]) for row in rows]
+
+
+def count_eligible_record_ids(storage: postgres.PgStorage, table_id: int, selection: SubmitV2Selection) -> int:
+    raw_join: sql.Composable = sql.SQL("")
+    predicates: list[sql.Composable] = [
+        sql.SQL("r.pgc IS NULL"),
+        sql.SQL("r.table_id = %s"),
+    ]
+    if selection.row_filter is not None:
+        raw_join = sql.SQL("JOIN {raw} raw ON raw.{id_col} = r.id").format(
+            raw=sql.Identifier("rawdata", selection.table_name),
+            id_col=sql.Identifier("hyperleda_internal_id"),
+        )
+        predicates.append(selection.row_filter)
+    query = sql.SQL(
+        """
+        SELECT COUNT(*)::int AS cnt
         FROM layer0.records r
         {raw_join}
         WHERE {predicates}
@@ -149,22 +318,9 @@ def eligible_record_ids_query(table_id: int, selection: SubmitV2Selection) -> sq
           AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)
         """
     ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
-    return sql.SQL("{auto} ORDER BY rid").format(auto=auto)
-
-
-def sample_eligible_record_ids(
-    storage: postgres.PgStorage, table_id: int, selection: SubmitV2Selection, limit: int
-) -> list[str]:
-    query = sql.SQL("{base} LIMIT %s").format(base=eligible_record_ids_query(table_id, selection))
-    rows = storage.query(query, params=[limit], read_only=True)
-    return [str(row["record_id"]) for row in rows]
-
-
-def count_eligible_record_ids(storage: postgres.PgStorage, table_id: int, selection: SubmitV2Selection) -> int:
-    query = sql.SQL("SELECT COUNT(*)::int AS cnt FROM ({base}) e").format(
-        base=eligible_record_ids_query(table_id, selection)
-    )
-    return int(storage.query(query, read_only=True)[0]["cnt"])
+    rows = _query_read_only_no_jit(storage, query, params=[table_id])
+    cnt = rows[0]["cnt"]
+    return int(cnt) if isinstance(cnt, int) else 0
 
 
 def preview_decisions(
@@ -180,9 +336,9 @@ def preview_decisions(
     return decisions, eligible_percent, total_count
 
 
-def preview_rows(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decision]) -> list[dict[str, Any]]:
+def preview_rows(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decision]) -> list[dict[str, object]]:
     sky_by_record = _load_preview_sky(storage, decisions)
-    rows: list[dict[str, Any]] = []
+    rows: list[dict[str, object]] = []
     for decision in decisions:
         sky = sky_by_record.get(decision.record_id, {})
         rows.append(
@@ -200,7 +356,9 @@ def preview_rows(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decisi
     return rows
 
 
-def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decision]) -> dict[str, dict[str, Any]]:
+def _load_preview_sky(
+    storage: postgres.PgStorage, decisions: Sequence[SubmitV2Decision]
+) -> dict[str, dict[str, object]]:
     if not decisions:
         return {}
 
@@ -232,7 +390,7 @@ def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2D
     }
 
     candidate_pgcs = sorted({pgc for decision in decisions for pgc in decision.candidates})
-    objects: dict[int, dict[str, Any]] = {}
+    objects: dict[int, dict[str, float | str | None]] = {}
     names: dict[int, str] = {}
     if candidate_pgcs:
         object_rows = storage.query(
@@ -252,7 +410,7 @@ def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2D
             }
             for row in object_rows
         }
-        names = {pgc: design for pgc, obj in objects.items() if (design := obj["design"]) is not None}
+        names = {pgc: design for pgc, obj in objects.items() if isinstance((design := obj["design"]), str)}
         missing_name_pgcs = [pgc for pgc in candidate_pgcs if pgc not in names]
         if missing_name_pgcs:
             designation_rows = storage.query(
@@ -271,18 +429,26 @@ def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2D
             for row in designation_rows:
                 names[int(row["pgc"])] = str(row["design"])
 
-    sky_by_record: dict[str, dict[str, Any]] = {}
+    sky_by_record: dict[str, dict[str, object]] = {}
     for decision in decisions:
         record = records.get(decision.record_id, {"designation": None, "ra": None, "dec": None})
-        neighbors: list[dict[str, Any]] = []
-        record_ra, record_dec = record["ra"], record["dec"]
+        neighbors: list[dict[str, object]] = []
+        record_ra = record["ra"]
+        record_dec = record["dec"]
         for pgc in decision.candidates:
             obj = objects.get(pgc)
             ra = obj["ra"] if obj is not None else None
             dec = obj["dec"] if obj is not None else None
             distance_arcsec: float | None = None
-            if record_ra is not None and record_dec is not None and ra is not None and dec is not None:
-                distance_arcsec = round(angular_distance_deg(record_ra, record_dec, ra, dec) * 3600.0, 2)
+            if (
+                isinstance(record_ra, float)
+                and isinstance(record_dec, float)
+                and isinstance(ra, float)
+                and isinstance(dec, float)
+            ):
+                distance_arcsec = round(
+                    crossmatch_matching.angular_distance_deg(record_ra, record_dec, ra, dec) * 3600.0, 2
+                )
             neighbors.append(
                 {
                     "pgc": pgc,
@@ -295,8 +461,8 @@ def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2D
         neighbors.sort(
             key=lambda neighbor: (
                 neighbor["distance_arcsec"] is None,
-                neighbor["distance_arcsec"] if neighbor["distance_arcsec"] is not None else 0.0,
-                neighbor["pgc"],
+                neighbor["distance_arcsec"] if isinstance(neighbor["distance_arcsec"], float) else 0.0,
+                int(neighbor["pgc"]) if isinstance(neighbor["pgc"], int) else 0,
             )
         )
         sky_by_record[decision.record_id] = {
@@ -308,93 +474,17 @@ def _load_preview_sky(storage: postgres.PgStorage, decisions: Sequence[SubmitV2D
     return sky_by_record
 
 
-def create_submit_plan(
-    storage: postgres.PgStorage, table_id: int, selection: SubmitV2Selection, batch_size: int
-) -> int:
-    storage.exec("DROP TABLE IF EXISTS submit_plan")
-    storage.exec(
-        """
-        CREATE TEMP TABLE submit_plan (
-            n bigint PRIMARY KEY,
-            rid tid NOT NULL,
-            record_id text NOT NULL,
-            pgc int NULL
-        )
-        """
-    )
-    storage.exec("SET LOCAL work_mem = '256MB'")
-
-    query = eligible_record_ids_query(table_id, selection)
-    offset = 0
-    planned = 0
-    while True:
-        rows = storage.query(
-            sql.SQL("{base} OFFSET %s LIMIT %s").format(base=query),
-            params=[offset, batch_size],
-        )
-        if not rows:
-            break
-        record_ids = [str(row["record_id"]) for row in rows]
-        rid_by_id = {str(row["record_id"]): row["rid"] for row in rows}
-        decisions = decide_records(storage, selection, record_ids)
-        if decisions:
-            with storage.get_connection().cursor() as cur:
-                with cur.copy("COPY submit_plan (n, rid, record_id, pgc) FROM STDIN") as copy:
-                    for decision in decisions:
-                        planned += 1
-                        copy.write_row(
-                            (
-                                planned,
-                                rid_by_id[decision.record_id],
-                                decision.record_id,
-                                decision.pgc,
-                            )
-                        )
-        offset += len(rows)
-        if len(rows) < batch_size:
-            break
-
-    missing_from = sql.SQL(
-        """
-        FROM submit_plan p
-        WHERE p.pgc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM common.pgc g WHERE g.id = p.pgc)
-        """
-    )
-    missing = storage.query(sql.SQL("SELECT p.record_id::text AS record_id {frm} LIMIT 101").format(frm=missing_from))
-    if missing:
-        count_row = storage.query_one(sql.SQL("SELECT COUNT(*)::int AS cnt {frm}").format(frm=missing_from))
-        raise AssignRecordPgcsPreconditionError(
-            sample=[row["record_id"] for row in missing[:100]],
-            count=int(count_row["cnt"]),
-        )
-
-    storage.exec("ANALYZE submit_plan")
-    total = int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
-    if total >= PREWARM_THRESHOLD:
-        _prewarm(storage)
-    return total
-
-
-def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int]:
-    storage.exec("SET LOCAL synchronous_commit = off")
-    storage.exec("SET LOCAL session_replication_role = replica")
-    row = storage.query_one(SUBMIT_PLAN_BATCH, params=[start, stop])
-    new, existing = int(row["new"]), int(row["existing"])
-    if new + existing:
-        storage.exec("UPDATE layer0.tables SET modification_dt = now() WHERE id = %s", params=[table_id])
-    return new, existing
-
-
 __all__ = [
     "Outcome",
     "SubmitV2Decision",
     "SubmitV2Selection",
+    "SubmitV2Source",
     "count_eligible_record_ids",
-    "create_submit_plan",
     "decide_records",
-    "drop_submit_plan",
+    "evaluate_batch",
     "preview_decisions",
     "preview_rows",
     "selection_from",
-    "submit_plan_batch",
+    "stream_table_pairs",
+    "write_submitted_batch",
 ]

@@ -8,6 +8,7 @@ from app.adminapi import model, repository
 from app.adminapi.domain.crossmatch import CrossmatchManager
 from app.lib.crossmatch.data import write_crossmatch_rows
 from app.lib.crossmatch.models import Parameter
+from app.lib.crossmatch.selection import write_candidate_rows
 from app.lib.storage import enums, postgres
 from app.lib.web import errors
 from app.specs import adminapi
@@ -131,3 +132,39 @@ def test_preview_submit_crossmatch_missing_table(pg_storage: PostgresTestStorage
     repo = repository.Repository(pg_storage.get_storage(), structlog.get_logger())
     with pytest.raises(errors.NotFoundError):
         CrossmatchManager(repo).preview_submit(adminapi.PreviewSubmitCrossmatchRequest(table_name="missing"))
+
+
+def test_preview_submit_crossmatch_v2(pg_storage: PostgresTestStorage) -> None:
+    storage = pg_storage.get_storage()
+    repo = repository.Repository(storage, structlog.get_logger())
+    table_name = "submit_preview_v2"
+    _create_table(repo, table_name)
+    with repo.with_tx():
+        repo.register_records(table_name, ["near", "far", "zero"])
+    repo.register_pgcs([100])
+    storage.exec(
+        "INSERT INTO icrs.data (record_id, ra, dec, e_ra, e_dec) VALUES "
+        "('near', 10.0, 20.0, 0.1, 0.1), ('far', 180.0, 0.0, 0.1, 0.1)"
+    )
+    storage.exec("INSERT INTO layer2.objects (pgc, name, ra, dec) VALUES (100, 'NGC 100', 10.0, 20.0)")
+    with repo.with_tx():
+        write_candidate_rows(storage, [("near", [100]), ("far", [100]), ("zero", [])])
+
+    response = CrossmatchManager(repo).preview_submit_v2(
+        adminapi.PreviewSubmitCrossmatchV2Request(
+            table_name=table_name,
+            sample_size=20,
+            accept_mode="both",
+            rules_mode="and",
+            rules={"within_radius": {"radius_arcsec": 60}},
+        )
+    )
+    by_id = {row.record_id: row for row in response.rows}
+    assert response.total_count == 3
+    assert (response.new_count, response.existing_count) == (2, 1)
+    assert by_id["near"].outcome == "existing"
+    assert by_id["near"].pgc == 100
+    assert by_id["near"].rules == {"within_radius": True}
+    assert by_id["far"].outcome == "new"
+    assert by_id["far"].rules == {"within_radius": False}
+    assert by_id["zero"].outcome == "new"
