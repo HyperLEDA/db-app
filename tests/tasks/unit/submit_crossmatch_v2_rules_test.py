@@ -3,6 +3,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from app.lib.crossmatch import parameters
 from app.lib.crossmatch.rules.base import PairBatch
 from app.lib.crossmatch.rules.builtins import ClaimedPgc, MatchingName, Nature, Redshift, WithinRadius
 from app.lib.crossmatch.rules.engine import accept_outcome, evaluate_rules, parse_rules, surviving_by_record
@@ -44,6 +45,40 @@ def test_redshift() -> None:
 
 def test_nature() -> None:
     assert Nature().evaluate(_batch()).tolist() == [True, False, True]
+
+
+def test_similar_types_is_symmetric() -> None:
+    for left, rights in parameters.SIMILAR_TYPES.items():
+        assert left not in rights
+        for right in rights:
+            assert left in parameters.SIMILAR_TYPES[right]
+
+
+@pytest.mark.parametrize(
+    ("record_type", "candidate_type", "expected"),
+    [
+        ("QSO", "G", True),
+        ("G", "QSO", True),
+        ("QSO", "ext", True),
+        ("QSO", "?", True),
+        ("?", "QSO", True),
+        ("*", "?", True),
+        ("?", "*", True),
+        ("*", "G", False),
+        ("G", "*", False),
+        ("*", "QSO", False),
+        ("QSO", "*", False),
+        ("", "G", False),
+    ],
+)
+def test_nature_symmetric_pairs(record_type: str, candidate_type: str, expected: bool) -> None:
+    batch = _batch(
+        record_ids=np.array(["a"], dtype=np.str_),
+        candidate_pgcs=np.array([1], dtype=np.int64),
+        record_type=np.array([record_type], dtype=np.str_),
+        candidate_type=np.array([candidate_type], dtype=np.str_),
+    )
+    assert Nature().evaluate(batch).tolist() == [expected]
 
 
 def test_rules_mode_and_or() -> None:

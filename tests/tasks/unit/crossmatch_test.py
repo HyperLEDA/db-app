@@ -265,6 +265,18 @@ def test_resolve_inputs_unions_same_name_pgcs_across_designations() -> None:
             Resolver(radius_deg=1.0, include_nature=True),
             RecordEvidence(
                 neighbors=[Neighbor(pgc=7, ra=10.0, dec=20.0, distance_deg=0.0, type_name="G")],
+                record_type_name="QSO",
+            ),
+            CrossmatchStatus.EXISTING,
+            TriageStatus.RESOLVED,
+            7,
+            None,
+            {"coordinates": True, "name": False, "nature": True},
+        ),
+        (
+            Resolver(radius_deg=1.0, include_nature=True),
+            RecordEvidence(
+                neighbors=[Neighbor(pgc=7, ra=10.0, dec=20.0, distance_deg=0.0, type_name="G")],
                 record_type_name="Star",
             ),
             CrossmatchStatus.EXISTING,
