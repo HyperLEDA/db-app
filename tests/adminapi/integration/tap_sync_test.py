@@ -50,78 +50,87 @@ def test_tap_sync_basic(client: testclient.TestClient) -> None:
     assert len(table["data"][0]) == 3
 
 
-def test_tap_sync_maxrec(client: testclient.TestClient) -> None:
+@pytest.mark.parametrize(
+    "query",
+    [
+        pytest.param(
+            "SELECT type_name FROM nature.object_type ORDER BY type_name",
+            id="maxrec",
+        ),
+        pytest.param(
+            "SELECT type_name FROM nature.object_type ORDER BY type_name --",
+            id="maxrec_not_bypassed_by_line_comment",
+        ),
+    ],
+)
+def test_tap_sync_respects_maxrec(client: testclient.TestClient, query: str) -> None:
     response = client.get(
         "/admin/api/v1/tap/sync",
-        params={
-            "query": "SELECT type_name FROM nature.object_type ORDER BY type_name",
-            "maxrec": 2,
-        },
+        params={"query": query, "maxrec": 2},
     )
     assert response.status_code == 200
     table = response.json()["data"]["resource"]["table"]
     assert len(table["data"]) == 2
 
 
-def test_tap_sync_maxrec_not_bypassed_by_line_comment(client: testclient.TestClient) -> None:
-    response = client.get(
-        "/admin/api/v1/tap/sync",
-        params={
-            "query": "SELECT type_name FROM nature.object_type ORDER BY type_name --",
-            "maxrec": 2,
-        },
-    )
-    assert response.status_code == 200
-    table = response.json()["data"]["resource"]["table"]
-    assert len(table["data"]) == 2
-
-
-def test_tap_sync_maxrec_not_bypassed_by_unterminated_block_comment(client: testclient.TestClient) -> None:
-    response = client.get(
-        "/admin/api/v1/tap/sync",
-        params={
-            "query": ("SELECT type_name FROM nature.object_type ORDER BY type_name) AS _tap_sync LIMIT 10000 /*"),
-            "maxrec": 2,
-        },
-    )
-    assert response.status_code == 500
-
-
-def test_tap_sync_rejects_semicolon_separated_queries(client: testclient.TestClient) -> None:
-    response = client.get(
-        "/admin/api/v1/tap/sync",
-        params={
-            "query": (
-                "SELECT type_name FROM nature.object_type LIMIT 1; SELECT type_name FROM nature.object_type LIMIT 1"
-            ),
-        },
-    )
-    assert response.status_code == 500
-
-
-def test_tap_sync_rejects_maxrec_over_500(client: testclient.TestClient) -> None:
-    response = client.get(
-        "/admin/api/v1/tap/sync",
-        params={
-            "query": "SELECT type_name FROM nature.object_type ORDER BY type_name",
-            "maxrec": 501,
-        },
-    )
+@pytest.mark.parametrize(
+    ("params", "message_substring"),
+    [
+        pytest.param(
+            {
+                "query": ("SELECT type_name FROM nature.object_type ORDER BY type_name) AS _tap_sync LIMIT 10000 /*"),
+                "maxrec": 2,
+            },
+            None,
+            id="maxrec_not_bypassed_by_unterminated_block_comment",
+        ),
+        pytest.param(
+            {
+                "query": (
+                    "SELECT type_name FROM nature.object_type LIMIT 1; SELECT type_name FROM nature.object_type LIMIT 1"
+                ),
+            },
+            None,
+            id="rejects_semicolon_separated_queries",
+        ),
+        pytest.param(
+            {
+                "query": "SELECT type_name FROM nature.object_type ORDER BY type_name",
+                "maxrec": 501,
+            },
+            None,
+            id="rejects_maxrec_over_500",
+        ),
+        pytest.param(
+            {"query": "SELECT * FROM definitely_not_a_table"},
+            "definitely_not_a_table",
+            id="rejects_invalid_sql",
+        ),
+        pytest.param(
+            {
+                "query": (
+                    "WITH inserted AS ("
+                    "INSERT INTO common.bib (year, author, title) VALUES (2000, ARRAY['x'], 'y') RETURNING *"
+                    ") SELECT * FROM inserted"
+                ),
+            },
+            None,
+            id="rejects_insert",
+        ),
+    ],
+)
+def test_tap_sync_rejects_invalid_request(
+    client: testclient.TestClient,
+    params: dict[str, object],
+    message_substring: str | None,
+) -> None:
+    response = client.get("/admin/api/v1/tap/sync", params=params)
     assert response.status_code == 400
-
-
-def test_tap_sync_rejects_insert(client: testclient.TestClient) -> None:
-    response = client.get(
-        "/admin/api/v1/tap/sync",
-        params={
-            "query": (
-                "WITH inserted AS ("
-                "INSERT INTO common.bib (year, author, title) VALUES (2000, ARRAY['x'], 'y') RETURNING *"
-                ") SELECT * FROM inserted"
-            ),
-        },
-    )
-    assert response.status_code == 500
+    body = response.json()
+    assert body["code"] == "validation_error"
+    assert body["message"]
+    if message_substring is not None:
+        assert message_substring in body["message"]
 
 
 def test_tap_sync_read_only_restored_for_writes(pg_storage: PostgresTestStorage) -> None:
