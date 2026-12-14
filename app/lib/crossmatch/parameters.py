@@ -10,7 +10,19 @@ PARAMETER_ORDER = (
     Parameter.NATURE,
 )
 _PREFERENCE = (Parameter.PGC, Parameter.NAME)
-SIMILAR_TYPES = {"G": {"ext", "?", "QSO"}, "ext": {"G", "?", "QSO"}}
+SIMILAR_TYPES: dict[str, frozenset[str]] = {
+    "G": frozenset({"ext", "?", "QSO"}),
+    "ext": frozenset({"G", "?", "QSO"}),
+    "QSO": frozenset({"G", "?", "ext"}),
+    "*": frozenset({"?"}),
+    "?": frozenset({"G", "ext", "QSO", "*"}),
+}
+
+
+def nature_matches(record_type: str | None, other_type: str | None) -> bool:
+    if not record_type or not other_type:
+        return False
+    return record_type == other_type or other_type in SIMILAR_TYPES.get(record_type, frozenset())
 
 
 def enabled_parameters(*, pgc_enabled: bool, redshift_enabled: bool, nature_enabled: bool) -> tuple[Parameter, ...]:
@@ -75,10 +87,6 @@ def evaluate_candidate(
             and candidate.redshift is not None
             and abs(candidate.redshift - evidence.record_redshift) < redshift_tolerance
         ),
-        Parameter.NATURE: (
-            record_type is not None
-            and other_type is not None
-            and (record_type == other_type or other_type in SIMILAR_TYPES.get(record_type, set()))
-        ),
+        Parameter.NATURE: nature_matches(record_type, other_type),
     }
     return {name: values[name] for name in parameter_names}

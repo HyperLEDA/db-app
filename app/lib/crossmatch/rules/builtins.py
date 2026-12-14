@@ -3,7 +3,7 @@ from typing import override
 import numpy as np
 from numpy.typing import NDArray
 
-from app.lib.crossmatch.parameters import SIMILAR_TYPES
+from app.lib.crossmatch import parameters
 from app.lib.crossmatch.rules.base import PairBatch, RuleDep, SubmitRule
 
 
@@ -71,14 +71,13 @@ class Nature(SubmitRule):
     def evaluate(self, batch: PairBatch) -> NDArray[np.bool_]:
         if batch.record_type is None or batch.candidate_type is None:
             raise ValueError("nature requires type columns")
-        result = np.zeros(len(batch), dtype=np.bool_)
-        for i, (record_type, candidate_type) in enumerate(zip(batch.record_type, batch.candidate_type, strict=True)):
-            record_name = str(record_type)
-            other_name = str(candidate_type)
-            if not record_name or not other_name:
-                continue
-            result[i] = record_name == other_name or other_name in SIMILAR_TYPES.get(record_name, set())
-        return result
+        return np.array(
+            [
+                parameters.nature_matches(str(record_type), str(candidate_type))
+                for record_type, candidate_type in zip(batch.record_type, batch.candidate_type, strict=True)
+            ],
+            dtype=np.bool_,
+        )
 
 
 RULES: dict[str, type[SubmitRule]] = {
