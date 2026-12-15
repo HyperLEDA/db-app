@@ -44,7 +44,13 @@ class AdminAPICommand(commands.Command):
 
         actions = domain.Actions(
             repo=repo,
-            clients=clients.Clients(cfg.clients.ads_token, cfg.prefect.api_url),
+            clients=clients.Clients(
+                cfg.clients.ads_token,
+                cfg.prefect.api_url,
+                tasks_preview_base_url=cfg.tasks_preview.base_url,
+                tasks_preview_token=cfg.tasks_preview.token,
+                tasks_preview_timeout_seconds=cfg.tasks_preview.timeout_seconds,
+            ),
         )
 
         self.app = presentation.Server(
@@ -81,10 +87,19 @@ class PrefectConfig(config.ConfigSettings):
     api_url: str = "http://localhost:4200/api"
 
 
+class TasksPreviewConfig(config.ConfigSettings):
+    model_config = settings.SettingsConfigDict(env_prefix="TASKS_PREVIEW_")
+
+    base_url: str = "http://tasks-worker:8083"
+    token: str = ""
+    timeout_seconds: float = 120.0
+
+
 class Config(config.ConfigSettings):
     server: server_config.ServerConfig = pydantic.Field(default_factory=_default_server)
     storage: postgres.PgStorageConfig = pydantic.Field(default_factory=postgres.PgStorageConfig.from_env)
     clients: ClientsConfig = pydantic.Field(default_factory=ClientsConfig.from_env)
     prefect: PrefectConfig = pydantic.Field(default_factory=PrefectConfig)
+    tasks_preview: TasksPreviewConfig = pydantic.Field(default_factory=TasksPreviewConfig)
     auth_enabled: bool = True
     tracing: TracingConfig = pydantic.Field(default_factory=TracingConfig)

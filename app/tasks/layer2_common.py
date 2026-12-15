@@ -47,10 +47,19 @@ def exclude_compilations_with_primary(tbl: table.QTable) -> table.QTable:
 
 
 class Layer2StorageTask(interface.Task, abc.ABC):
-    def __init__(self, logger: structlog.stdlib.BoundLogger) -> None:
+    def __init__(
+        self,
+        logger: structlog.stdlib.BoundLogger,
+        *,
+        repo: repository.Repository | None = None,
+    ) -> None:
         self.log = logger
+        if repo is not None:
+            self.repository = repo
 
     def prepare(self, config: interface.Config) -> None:
+        if hasattr(self, "repository"):
+            return
         self.pg_storage = postgres.PgStorage(config.storage, self.log, enums.PG_ENUM_REGISTRY)
         self.pg_storage.connect()
         self.repository = repository.Repository(self.pg_storage, self.log)
@@ -60,7 +69,8 @@ class Layer2StorageTask(interface.Task, abc.ABC):
         )
 
     def cleanup(self) -> None:
-        self.pg_storage.disconnect()
+        if hasattr(self, "pg_storage"):
+            self.pg_storage.disconnect()
 
 
 class Layer2CatalogImportTask(Layer2StorageTask, abc.ABC):

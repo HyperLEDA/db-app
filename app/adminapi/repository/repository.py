@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from typing import Any, final
 
 import structlog
@@ -10,9 +9,6 @@ from app.adminapi.repository import common, layer1, metadata, references
 from app.adminapi.repository import model as repo_model
 from app.adminapi.repository.layer0 import records, tables
 from app.catalogs import layer1 as layer1_catalogs
-from app.lib.crossmatch import submit as crossmatch_submit
-from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
-from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.storage import enums, postgres
 
 
@@ -105,15 +101,6 @@ class Repository(postgres.TransactionalPGRepository):
     def count_rawdata(self, table_name: str, row_filter: sql.Composable | None = None) -> tuple[int, int]:
         return self._layer0_tables.count_rawdata(table_name, row_filter)
 
-    def sample_rawdata(
-        self,
-        table_name: str,
-        columns: Sequence[str],
-        limit: int,
-        row_filter: sql.Composable | None = None,
-    ) -> list[dict[str, Any]]:
-        return self._layer0_tables.sample_rawdata(table_name, columns, limit, row_filter)
-
     def fetch_metadata(self, table_name: str) -> model.Layer0TableMeta:
         return self._layer0_tables.fetch_metadata(table_name)
 
@@ -156,88 +143,11 @@ class Repository(postgres.TransactionalPGRepository):
     def set_crossmatch_results(self, rows: list[tuple[str, enums.RecordTriageStatus, list[int]]]) -> None:
         return self._layer0_records.set_crossmatch_results(rows)
 
-    def sample_crossmatch_records(
-        self,
-        table_name: str,
-        limit: int,
-        row_filter: sql.Composable | None = None,
-    ) -> tuple[list[str], int, int]:
-        return self._layer0_records.sample_crossmatch_records(table_name, limit, row_filter)
-
-    def fetch_crossmatch_inputs(
-        self,
-        table_name: str,
-        record_ids: list[str],
-        pgc_column: str | None,
-        radius_deg: float,
-        *,
-        include_redshift: bool,
-        include_nature: bool,
-    ) -> list[dict[str, Any]]:
-        return self._layer0_records.fetch_crossmatch_inputs(
-            table_name,
-            record_ids,
-            pgc_column,
-            radius_deg,
-            include_redshift=include_redshift,
-            include_nature=include_nature,
-        )
-
-    def fetch_select_crossmatch_inputs(
-        self,
-        table_name: str,
-        record_ids: list[str],
-        pgc_column: str | None,
-        radius_deg: float,
-        *,
-        use_coordinates: bool,
-        use_names: bool,
-    ) -> list[dict[str, Any]]:
-        return self._layer0_records.fetch_select_crossmatch_inputs(
-            table_name,
-            record_ids,
-            pgc_column,
-            radius_deg,
-            use_coordinates=use_coordinates,
-            use_names=use_names,
-        )
-
-    def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
-        return self._layer0_records.layer2_pgcs(pgcs)
-
     def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
         return self._layer0_records.upsert_pgc(pgcs)
 
     def assign_record_pgcs(self, record_ids: list[str]) -> None:
         return self._layer0_records.assign_record_pgcs(record_ids)
-
-    def preview_submit_crossmatch(
-        self, selection: crossmatch_submit.SubmitSelection, sample_size: int
-    ) -> list[dict[str, Any]]:
-        return self._layer0_records.preview_submit_crossmatch(selection, sample_size)
-
-    def estimate_submit_eligible_percent(self, selection: crossmatch_submit.SubmitSelection) -> float:
-        return self._layer0_records.estimate_submit_eligible_percent(selection)
-
-    def preview_submit_crossmatch_v2(
-        self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
-    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float, int]:
-        return self._layer0_records.preview_submit_crossmatch_v2(selection, sample_size)
-
-    def preview_submit_crossmatch_v2_rows(
-        self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
-    ) -> list[dict[str, Any]]:
-        return self._layer0_records.preview_submit_crossmatch_v2_rows(decisions)
-
-    def preview_submit_crossmatch_manual(
-        self, selection: crossmatch_submit_manual.SubmitManualSelection, sample_size: int
-    ) -> tuple[list[crossmatch_submit_manual.SubmitManualDecision], int]:
-        return self._layer0_records.preview_submit_crossmatch_manual(selection, sample_size)
-
-    def preview_submit_crossmatch_manual_rows(
-        self, decisions: list[crossmatch_submit_manual.SubmitManualDecision]
-    ) -> list[dict[str, Any]]:
-        return self._layer0_records.preview_submit_crossmatch_manual_rows(decisions)
 
     def merge_pgcs(self, merges: list[tuple[int, list[int]]]) -> int:
         return self._layer0_records.merge_pgcs(merges)
@@ -254,16 +164,6 @@ class Repository(postgres.TransactionalPGRepository):
         conflict_keys: list[str] | None = None,
     ) -> None:
         return self._layer1.save_structured_data(table, columns, ids, data, conflict_keys)
-
-    def probe_structured_insert(
-        self,
-        table: str,
-        columns: list[str],
-        ids: list[str],
-        data: list[list[Any]],
-        conflict_keys: list[str] | None = None,
-    ) -> None:
-        return self._layer1.probe_structured_insert(table, columns, ids, data, conflict_keys)
 
     def get_designation_records(self, record_ids: list[str]) -> list[model.DesignationRecord | None]:
         return self._layer1.get_designation_records(record_ids)

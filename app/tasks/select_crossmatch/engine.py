@@ -4,10 +4,10 @@ from typing import Any
 
 import structlog
 
-from app.lib.crossmatch.selection import select_inputs
 from app.lib.storage import sql_row_filter
 from app.specs import adminapi as spec
 from app.tasks import repository
+from app.tasks.select_crossmatch.selection import select_inputs
 
 ProgressCallback = Callable[[float, str], None]
 DistributionCallback = Callable[[list[dict[str, Any]], str], None]

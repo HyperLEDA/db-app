@@ -39,7 +39,8 @@ class Actions(interface.Actions):
             repo,
             clients,
         )
-        self.crossmatch_manager = crossmatch.CrossmatchManager(repo, clients.prefect)
+        self._tasks_preview = clients.tasks_preview
+        self.crossmatch_manager = crossmatch.CrossmatchManager(repo, clients.prefect, clients.tasks_preview)
         self.pgc_manager = pgc.PgcManager(repo)
         self.layer1_writer = layer1_write.Layer1Writer(repo, clients.prefect)
         self.catalog_manager = catalogs.CatalogManager(repo)
@@ -76,25 +77,25 @@ class Actions(interface.Actions):
         return self.layer1_writer.start_upload(r)
 
     def preview_structured_upload(self, r: spec.PreviewStructuredUploadRequest) -> spec.PreviewStructuredUploadResponse:
-        return self.layer1_writer.preview_upload(r)
+        return self._tasks_preview.preview_structured_upload(r)
 
     def start_crossmatch(self, r: spec.StartCrossmatchRequest) -> spec.StartCrossmatchResponse:
         return self.crossmatch_manager.start(r)
 
     def preview_crossmatch(self, r: spec.PreviewCrossmatchRequest) -> spec.PreviewCrossmatchResponse:
-        return self.crossmatch_manager.preview(r)
+        return self._tasks_preview.preview_crossmatch(r)
 
     def start_select_crossmatch(self, r: spec.StartSelectCrossmatchRequest) -> spec.StartSelectCrossmatchResponse:
         return self.crossmatch_manager.start_v2(r)
 
     def preview_select_crossmatch(self, r: spec.PreviewSelectCrossmatchRequest) -> spec.PreviewSelectCrossmatchResponse:
-        return self.crossmatch_manager.preview_v2(r)
+        return self._tasks_preview.preview_select_crossmatch(r)
 
     def start_submit_crossmatch(self, r: spec.StartSubmitCrossmatchRequest) -> spec.StartSubmitCrossmatchResponse:
         return self.crossmatch_manager.start_submit(r)
 
     def preview_submit_crossmatch(self, r: spec.PreviewSubmitCrossmatchRequest) -> spec.PreviewSubmitCrossmatchResponse:
-        return self.crossmatch_manager.preview_submit(r)
+        return self._tasks_preview.preview_submit_crossmatch(r)
 
     def start_submit_crossmatch_v2(
         self, r: spec.StartSubmitCrossmatchV2Request
@@ -104,7 +105,7 @@ class Actions(interface.Actions):
     def preview_submit_crossmatch_v2(
         self, r: spec.PreviewSubmitCrossmatchV2Request
     ) -> spec.PreviewSubmitCrossmatchV2Response:
-        return self.crossmatch_manager.preview_submit_v2(r)
+        return self._tasks_preview.preview_submit_crossmatch_v2(r)
 
     def start_submit_crossmatch_manual(
         self, r: spec.StartSubmitCrossmatchManualRequest
@@ -114,7 +115,7 @@ class Actions(interface.Actions):
     def preview_submit_crossmatch_manual(
         self, r: spec.PreviewSubmitCrossmatchManualRequest
     ) -> spec.PreviewSubmitCrossmatchManualResponse:
-        return self.crossmatch_manager.preview_submit_manual(r)
+        return self._tasks_preview.preview_submit_crossmatch_manual(r)
 
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
         return self.crossmatch_manager.set_crossmatch_results(r)

@@ -120,8 +120,13 @@ fieldapi = [
     { name = "uvicorn" },
 ]
 tasks = [
+    { name = "fastapi" },
+    { name = "opentelemetry-instrumentation-fastapi" },
     { name = "prefect" },
     { name = "prefect-docker" },
+    { name = "slowapi" },
+    { name = "starlette" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -148,11 +153,13 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'adminapi'", specifier = ">=0.141,<0.166" },
     { name = "fastapi", marker = "extra == 'dataapi'", specifier = ">=0.141,<0.166" },
     { name = "fastapi", marker = "extra == 'fieldapi'", specifier = ">=0.141,<0.166" },
+    { name = "fastapi", marker = "extra == 'tasks'", specifier = ">=0.141,<0.166" },
     { name = "opentelemetry-api", specifier = "~=1.46.0" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = "~=1.46.0" },
     { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'adminapi'", specifier = "~=0.67b0" },
     { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'dataapi'", specifier = "~=0.67b0" },
     { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'fieldapi'", specifier = "~=0.67b0" },
+    { name = "opentelemetry-instrumentation-fastapi", marker = "extra == 'tasks'", specifier = "~=0.67b0" },
     { name = "opentelemetry-instrumentation-psycopg", specifier = "~=0.67b0" },
     { name = "opentelemetry-sdk", specifier = "~=1.46.0" },
     { name = "pandas", marker = "extra == 'adminapi'", specifier = ">=3.0,<3.2" },
@@ -165,13 +172,16 @@ requires-dist = [
     { name = "slowapi", marker = "extra == 'adminapi'", specifier = "~=0.1.9" },
     { name = "slowapi", marker = "extra == 'dataapi'", specifier = "~=0.1.9" },
     { name = "slowapi", marker = "extra == 'fieldapi'", specifier = "~=0.1.9" },
+    { name = "slowapi", marker = "extra == 'tasks'", specifier = "~=0.1.9" },
     { name = "starlette", marker = "extra == 'adminapi'", specifier = ">=1.6,<1.11" },
     { name = "starlette", marker = "extra == 'dataapi'", specifier = ">=1.6,<1.11" },
     { name = "starlette", marker = "extra == 'fieldapi'", specifier = ">=1.6,<1.11" },
+    { name = "starlette", marker = "extra == 'tasks'", specifier = ">=1.6,<1.11" },
     { name = "structlog", specifier = "~=26.1.0" },
     { name = "uvicorn", marker = "extra == 'adminapi'", specifier = ">=0.52.2,<0.56.0" },
     { name = "uvicorn", marker = "extra == 'dataapi'", specifier = ">=0.52.2,<0.56.0" },
     { name = "uvicorn", marker = "extra == 'fieldapi'", specifier = ">=0.52.2,<0.56.0" },
+    { name = "uvicorn", marker = "extra == 'tasks'", specifier = ">=0.52.2,<0.56.0" },
     { name = "yandex-pgmigrate", specifier = "~=1.0.13" },
 ]
 provides-extras = ["adminapi", "dataapi", "fieldapi", "tasks"]

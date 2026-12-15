@@ -1,7 +1,9 @@
 import contextlib
+import contextvars
 import datetime
 import json
 from collections.abc import Callable, Generator, Iterator, Sequence
+from concurrent import futures
 from typing import Any, LiteralString, final
 
 import numpy as np
@@ -16,14 +18,23 @@ from app.lib import concurrency
 from app.lib.crossmatch import data as crossmatch_data
 from app.lib.crossmatch import query as crossmatch_query
 from app.lib.crossmatch import selection as crossmatch_selection
-from app.lib.crossmatch import submit as crossmatch_submit
-from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
-from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.crossmatch.models import ParameterMatches
+from app.lib.crossmatch.query import filtered_record_count, filtered_record_sample, filtered_tablesample
 from app.lib.physics import photometry as phys
 from app.lib.storage import enums, mapping, postgres
+from app.tasks.submit_crossmatch import submit as crossmatch_submit
+from app.tasks.submit_crossmatch_manual import submit as crossmatch_submit_manual
+from app.tasks.submit_crossmatch_v2 import submit as crossmatch_submit_v2
 
 BULK_NEW_RECORDS_PGC_THRESHOLD = 2_000
+
+_TABLESAMPLE_MIN_ROWS_PER_LIMIT = 100
+_TABLESAMPLE_OVERSAMPLING = 3
+_TABLESAMPLE_RETRY_FACTOR = 4
+_TABLESAMPLE_MIN_SCANNED = 200
+_TABLESAMPLE_RATE_START_PERCENT = 1.0
+_CROSSMATCH_INPUT_STREAMS = 4
+_CROSSMATCH_INPUT_MIN_CHUNK = 100
 _BULK_WORK_MEM = "128MB"
 _BULK_PARALLEL_WORKERS = 3
 _DATATYPE_DTYPE = f"U{max(len(member.value) for member in enums.DataType)}"
@@ -1597,6 +1608,264 @@ class Repository(postgres.TransactionalPGRepository):
     def submit_crossmatch_manual_batch(self, table_id: int, start: int, stop: int) -> tuple[int, int]:
         with self._storage.get_connection().transaction():
             return crossmatch_submit_manual.submit_plan_batch(self._storage, table_id, start, stop)
+
+    def preview_submit_crossmatch(
+        self, selection: crossmatch_submit.SubmitSelection, sample_size: int
+    ) -> list[dict[str, Any]]:
+        table_id = layer0.require_table_id(self._storage, selection.table_name)
+        rows = self._storage.query(crossmatch_submit.sample_query(selection), params=[table_id, sample_size])
+        return crossmatch_submit.preview_rows(list(rows))
+
+    def estimate_submit_eligible_percent(self, selection: crossmatch_submit.SubmitSelection) -> float:
+        table_id = layer0.require_table_id(self._storage, selection.table_name)
+        query = crossmatch_submit.estimate_eligible_rate_query(selection)
+        percent = _TABLESAMPLE_RATE_START_PERCENT
+        while True:
+            row = self._storage.query(query, params=[percent, table_id], read_only=True)[0]
+            scanned = int(row["scanned"])
+            passing = int(row["passing"])
+            if scanned >= _TABLESAMPLE_MIN_SCANNED or percent >= 100.0:
+                if scanned == 0:
+                    return 0.0
+                return round(100.0 * passing / scanned, 1)
+            percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
+
+    def preview_submit_crossmatch_v2(
+        self, selection: crossmatch_submit_v2.SubmitV2Selection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_v2.SubmitV2Decision], float, int]:
+        table_id = layer0.require_table_id(self._storage, selection.table_name)
+        return crossmatch_submit_v2.preview_decisions(self._storage, table_id, selection, sample_size)
+
+    def preview_submit_crossmatch_v2_rows(
+        self, decisions: list[crossmatch_submit_v2.SubmitV2Decision]
+    ) -> list[dict[str, Any]]:
+        return crossmatch_submit_v2.preview_rows(self._storage, decisions)
+
+    def preview_submit_crossmatch_manual(
+        self, selection: crossmatch_submit_manual.SubmitManualSelection, sample_size: int
+    ) -> tuple[list[crossmatch_submit_manual.SubmitManualDecision], int]:
+        table_id = layer0.require_table_id(self._storage, selection.table_name)
+        return crossmatch_submit_manual.preview_decisions(self._storage, table_id, selection, sample_size)
+
+    def preview_submit_crossmatch_manual_rows(
+        self, decisions: list[crossmatch_submit_manual.SubmitManualDecision]
+    ) -> list[dict[str, Any]]:
+        return crossmatch_submit_manual.preview_rows(self._storage, decisions)
+
+    def sample_crossmatch_records(
+        self,
+        table_name: str,
+        limit: int,
+        row_filter: sql.Composable | None = None,
+    ) -> tuple[list[str], int, int]:
+        table_id = layer0.require_table_id(self._storage, table_name)
+        counts = self._storage.query_one(
+            """
+            SELECT COUNT(*)::int AS total,
+                   COUNT(*) FILTER (WHERE pgc IS NULL)::int AS eligible
+            FROM layer0.records
+            WHERE table_id = %s
+            """,
+            params=[table_id],
+        )
+        total, eligible = int(counts["total"]), int(counts["eligible"])
+        if total == 0 or eligible == 0:
+            return [], 0, total
+
+        if row_filter is None:
+            if eligible < _TABLESAMPLE_MIN_ROWS_PER_LIMIT * limit:
+                rows = self._storage.query(
+                    "SELECT id FROM layer0.records WHERE table_id = %s AND pgc IS NULL ORDER BY random() LIMIT %s",
+                    params=[table_id, limit],
+                    read_only=True,
+                )
+                return [str(row["id"]) for row in rows], eligible, total
+
+            percent = min(100.0, 100.0 * _TABLESAMPLE_OVERSAMPLING * limit / eligible)
+            query = """
+                SELECT id FROM layer0.records TABLESAMPLE SYSTEM (%s)
+                WHERE table_id = %s AND pgc IS NULL
+                ORDER BY random()
+                LIMIT %s
+            """
+            while True:
+                rows = self._storage.query(query, params=[percent, table_id, limit], read_only=True)
+                if len(rows) >= limit or percent >= 100.0:
+                    return [str(row["id"]) for row in rows], eligible, total
+                percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
+
+        unsubmitted = sql.SQL("({}) AND rec.pgc IS NULL").format(row_filter)
+        if total < _TABLESAMPLE_MIN_ROWS_PER_LIMIT * limit:
+            eligible = int(
+                self._storage.query_one(filtered_record_count(table_name, unsubmitted), params=[table_id])["cnt"]
+            )
+            if eligible == 0:
+                return [], 0, total
+            rows = self._storage.query(
+                filtered_record_sample(table_name, unsubmitted),
+                params=[table_id, limit],
+                read_only=True,
+            )
+            return [str(row["id"]) for row in rows], eligible, total
+
+        percent = min(100.0, 100.0 * _TABLESAMPLE_OVERSAMPLING * limit / total)
+        query = filtered_tablesample(table_name, row_filter)
+        while True:
+            row = self._storage.query(query, params=[percent, limit], read_only=True)[0]
+            scanned, passing = int(row["scanned"]), int(row["passing"])
+            if passing >= limit or percent >= 100.0:
+                eligible = passing if percent >= 100.0 else round(total * passing / max(scanned, 1))
+                return [str(record_id) for record_id in row["ids"]], eligible, total
+            percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
+
+    def fetch_crossmatch_inputs(
+        self,
+        table_name: str,
+        record_ids: list[str],
+        pgc_column: str | None,
+        radius_deg: float,
+        *,
+        include_redshift: bool,
+        include_nature: bool,
+    ) -> list[dict[str, Any]]:
+        if not record_ids:
+            return []
+        bulk = len(record_ids) > crossmatch_query.BULK_THRESHOLD
+        query = crossmatch_query.crossmatch_input(
+            crossmatch_query.id_records(table_name, pgc_column),
+            include_redshift=include_redshift,
+            include_nature=include_nature,
+            bulk=bulk,
+        )
+        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+
+    def fetch_select_crossmatch_inputs(
+        self,
+        table_name: str,
+        record_ids: list[str],
+        pgc_column: str | None,
+        radius_deg: float,
+        *,
+        use_coordinates: bool,
+        use_names: bool,
+    ) -> list[dict[str, Any]]:
+        if not record_ids:
+            return []
+        bulk = len(record_ids) > crossmatch_query.BULK_THRESHOLD
+        query = crossmatch_query.select_crossmatch_input(
+            crossmatch_query.id_records(table_name, pgc_column),
+            use_coordinates=use_coordinates,
+            use_names=use_names,
+            bulk=bulk,
+        )
+        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+
+    def _fetch_crossmatch_input_rows(
+        self, query: sql.Composable, record_ids: list[str], radius_deg: float, *, bulk: bool
+    ) -> list[dict[str, Any]]:
+        if bulk or len(record_ids) < _CROSSMATCH_INPUT_MIN_CHUNK * 2:
+            return self._fetch_preview_crossmatch_inputs(query, record_ids, radius_deg, bulk=bulk)
+
+        chunks = [record_ids[i::_CROSSMATCH_INPUT_STREAMS] for i in range(_CROSSMATCH_INPUT_STREAMS)]
+        with futures.ThreadPoolExecutor(max_workers=_CROSSMATCH_INPUT_STREAMS) as executor:
+            pending = [
+                executor.submit(
+                    contextvars.copy_context().run,
+                    self._fetch_preview_crossmatch_inputs,
+                    query,
+                    chunk,
+                    radius_deg,
+                    bulk=False,
+                )
+                for chunk in chunks
+            ]
+            return [row for future in pending for row in future.result()]
+
+    def _fetch_preview_crossmatch_inputs(
+        self, query: sql.Composable, record_ids: list[str], radius_deg: float, *, bulk: bool
+    ) -> list[dict[str, Any]]:
+        with self.with_tx():
+            self._storage.exec("SET TRANSACTION READ ONLY")
+            if bulk:
+                self._storage.exec("SET LOCAL enable_nestloop = off")
+            self._storage.exec("SET LOCAL jit = off")
+            self._storage.exec("SET LOCAL client_min_messages = warning")
+            with self._storage.get_connection().cursor() as cursor:
+                cursor.execute(query, {"ids": record_ids, "radius": radius_deg})
+                return cursor.fetchall()
+
+    def count_rawdata_eligible(self, table_name: str, row_filter: sql.Composable | None = None) -> tuple[int, int]:
+        table = sql.SQL("{}.{}").format(sql.Identifier(layer0.RAWDATA_SCHEMA), sql.Identifier(table_name))
+        if row_filter is None:
+            query = sql.SQL("SELECT COUNT(*) AS total, COUNT(*) AS eligible FROM {}").format(table)
+        else:
+            query = sql.SQL("SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE {}) AS eligible FROM {}").format(
+                row_filter, table
+            )
+        row = self._storage.query(query, read_only=True)[0]
+        return int(row["eligible"]), int(row["total"])
+
+    def sample_rawdata(
+        self,
+        table_name: str,
+        columns: Sequence[str],
+        limit: int,
+        row_filter: sql.Composable | None = None,
+    ) -> list[dict[str, Any]]:
+        fields = sql.SQL(", ").join(sql.Identifier(c) for c in [layer0.INTERNAL_ID_COLUMN_NAME, *columns])
+        table_ident = sql.Identifier(layer0.RAWDATA_SCHEMA)
+        name_ident = sql.Identifier(table_name)
+        where = sql.SQL("") if row_filter is None else sql.SQL(" WHERE {}").format(row_filter)
+
+        estimate = self._storage.query_one(
+            """
+            SELECT reltuples FROM pg_class
+            WHERE oid = to_regclass(format('%%I.%%I', %s::text, %s::text))
+            """,
+            params=[layer0.RAWDATA_SCHEMA, table_name],
+        )
+        reltuples = float(estimate["reltuples"])
+        if reltuples < _TABLESAMPLE_MIN_ROWS_PER_LIMIT * limit:
+            query = sql.SQL("SELECT {} FROM {}.{}{} ORDER BY random() LIMIT %s").format(
+                fields, table_ident, name_ident, where
+            )
+            return list(self._storage.query(query, params=[limit], read_only=True))
+
+        percent = min(100.0, 100.0 * _TABLESAMPLE_OVERSAMPLING * limit / reltuples)
+        query = sql.SQL("SELECT {} FROM {}.{} TABLESAMPLE SYSTEM (%s){} ORDER BY random() LIMIT %s").format(
+            fields, table_ident, name_ident, where
+        )
+        while True:
+            result = list(self._storage.query(query, params=[percent, limit], read_only=True))
+            if len(result) >= limit or percent >= 100.0:
+                return result
+            percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
+
+    def probe_structured_insert(
+        self,
+        table: str,
+        columns: Sequence[str],
+        ids: Sequence[str],
+        data: list[list[Any]],
+        conflict_keys: Sequence[str] | None = None,
+    ) -> None:
+        class _Rollback(Exception):
+            pass
+
+        try:
+            with self.with_tx():
+                layer1.save_structured_data(
+                    self._storage,
+                    table,
+                    list(columns),
+                    list(ids),
+                    data,
+                    list(conflict_keys) if conflict_keys is not None else None,
+                    track_changes=False,
+                )
+                raise _Rollback()
+        except _Rollback:
+            return
 
     def set_crossmatch_results(
         self,

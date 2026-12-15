@@ -6,9 +6,9 @@ from typing import Literal
 from psycopg import rows as pg_rows
 from psycopg import sql
 
-from app.lib.crossmatch import matching as crossmatch_matching
 from app.lib.crossmatch import rules as crossmatch_rules
 from app.lib.storage import postgres, sql_row_filter
+from app.tasks.crossmatch import matching as crossmatch_matching
 
 Outcome = Literal["new", "existing"]
 
