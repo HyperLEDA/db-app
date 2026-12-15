@@ -3,12 +3,22 @@ from collections.abc import Callable
 
 import structlog
 
-from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.specs import adminapi as spec
 from app.tasks import repository
+from app.tasks.submit_crossmatch_v2 import submit as crossmatch_submit_v2
 
 ProgressCallback = Callable[[float, str], None]
 SummaryCallback = Callable[[list[dict[str, object]], str], None]
+
+
+def selection_for(request: spec.PreviewSubmitCrossmatchV2Request) -> crossmatch_submit_v2.SubmitV2Selection:
+    return crossmatch_submit_v2.selection_from(
+        table_name=request.table_name,
+        accept_mode=request.accept_mode,
+        rules_mode=request.rules_mode,
+        rules=request.rules,
+        row_filter=request.row_filter,
+    )
 
 
 def run(

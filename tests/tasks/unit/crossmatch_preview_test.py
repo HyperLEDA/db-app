@@ -1,10 +1,11 @@
 from unittest import mock
 
 import pytest
+import structlog
 
-from app.adminapi.domain.crossmatch import CrossmatchManager
 from app.lib.web.errors import NotFoundError, RuleValidationError
 from app.specs import adminapi
+from app.tasks.crossmatch.task import CrossmatchTask
 
 
 def _row(
@@ -44,7 +45,9 @@ def test_preview_crossmatch_matches_sampled_records() -> None:
         _row("hit", 11.0, 21.0, pgcs=[200, 201]),
     ]
     repo.layer2_pgcs.return_value = set()
-    response = CrossmatchManager(repo).preview(adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30))
+    response = CrossmatchTask(structlog.get_logger(), repo=repo).preview(
+        adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30)
+    )
     by_status = {s.status: s for s in response.statistics}
     assert (response.total_count, response.eligible_count, response.sample_count) == (8, 8, 3)
     assert set(by_status) == {"existing", "new", "colliding"}
@@ -68,7 +71,7 @@ def test_preview_crossmatch_uses_sample_size() -> None:
     repo.sample_crossmatch_records.return_value = (["a"], 1, 1)
     repo.fetch_crossmatch_inputs.return_value = [_row("a", 180.0, 0.0)]
     repo.layer2_pgcs.return_value = set()
-    CrossmatchManager(repo).preview(
+    CrossmatchTask(structlog.get_logger(), repo=repo).preview(
         adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30, sample_size=250)
     )
     repo.sample_crossmatch_records.assert_called_once_with("raw", 250, None)
@@ -83,7 +86,9 @@ def test_preview_crossmatch_returns_subset_of_sample() -> None:
         *[_row(rid, 10.0, 20.0, pgcs=[100, 101]) for rid in pending],
     ]
     repo.layer2_pgcs.return_value = set()
-    response = CrossmatchManager(repo).preview(adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30))
+    response = CrossmatchTask(structlog.get_logger(), repo=repo).preview(
+        adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30)
+    )
     by_status = {s.status: s for s in response.statistics}
     assert response.sample_count == 40 and set(by_status) == {"new", "colliding"}
     assert by_status["new"].count == 25 and by_status["new"].percent == 62.5
@@ -98,7 +103,9 @@ def test_preview_crossmatch_missing_table() -> None:
     repo = mock.Mock()
     repo.sample_crossmatch_records.side_effect = RuntimeError("table 'missing' is not in layer0.tables")
     with pytest.raises(NotFoundError):
-        CrossmatchManager(repo).preview(adminapi.PreviewCrossmatchRequest(table_name="missing", radius_arcsec=5))
+        CrossmatchTask(structlog.get_logger(), repo=repo).preview(
+            adminapi.PreviewCrossmatchRequest(table_name="missing", radius_arcsec=5)
+        )
 
 
 def test_preview_crossmatch_unknown_pgc_column() -> None:
@@ -107,7 +114,7 @@ def test_preview_crossmatch_unknown_pgc_column() -> None:
     info.columns = {"ra": mock.Mock()}
     repo.get_table_metadata.return_value = info
     with pytest.raises(RuleValidationError):
-        CrossmatchManager(repo).preview(
+        CrossmatchTask(structlog.get_logger(), repo=repo).preview(
             adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=5, pgc_column="pgc")
         )
     repo.sample_crossmatch_records.assert_not_called()

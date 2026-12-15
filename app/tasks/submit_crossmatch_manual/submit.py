@@ -4,14 +4,14 @@ from typing import Any, Literal
 
 from psycopg import sql
 
-from app.lib.crossmatch.submit import (
+from app.lib.crossmatch.submit import AssignRecordPgcsPreconditionError
+from app.lib.storage import postgres, sql_row_filter
+from app.tasks.submit_crossmatch.submit import (
     PREWARM_THRESHOLD,
     SUBMIT_PLAN_BATCH,
-    AssignRecordPgcsPreconditionError,
     _prewarm,
     drop_submit_plan,
 )
-from app.lib.storage import postgres, sql_row_filter
 
 Outcome = Literal["new", "existing"]
 

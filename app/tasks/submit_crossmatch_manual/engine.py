@@ -4,12 +4,21 @@ from typing import Any
 
 import structlog
 
-from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
 from app.specs import adminapi as spec
 from app.tasks import repository
+from app.tasks.submit_crossmatch_manual import submit as crossmatch_submit_manual
 
 ProgressCallback = Callable[[float, str], None]
 SummaryCallback = Callable[[list[dict[str, Any]], str], None]
+
+
+def selection_for(
+    request: spec.PreviewSubmitCrossmatchManualRequest,
+) -> crossmatch_submit_manual.SubmitManualSelection:
+    return crossmatch_submit_manual.selection_from(
+        table_name=request.table_name,
+        row_filter=request.row_filter,
+    )
 
 
 def run(

@@ -1,13 +1,6 @@
 import pytest
 
 from app.lib.crossmatch.data import candidates_to_metadata
-from app.lib.crossmatch.matching import (
-    distribution_key,
-    distribution_rows,
-    group_inputs,
-    resolve_inputs,
-    results_to_rows,
-)
 from app.lib.crossmatch.models import (
     CrossmatchResult,
     CrossmatchStatus,
@@ -19,6 +12,13 @@ from app.lib.crossmatch.models import (
 from app.lib.crossmatch.parameters import decide_matched, evaluate_candidate, parameters_payload
 from app.lib.crossmatch.resolver import Resolver
 from app.lib.storage import enums
+from app.tasks.crossmatch.matching import (
+    distribution_key,
+    distribution_rows,
+    group_inputs,
+    resolve_inputs,
+    results_to_rows,
+)
 
 
 def test_group_inputs_converts_cz_km_s_to_redshift() -> None:

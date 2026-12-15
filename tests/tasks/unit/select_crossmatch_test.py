@@ -1,7 +1,7 @@
 import pytest
 
-from app.lib.crossmatch.selection import select_inputs
 from app.specs import adminapi as spec
+from app.tasks.select_crossmatch.selection import select_inputs
 
 
 def _row(
