@@ -35,6 +35,7 @@ class Route[ReqT: pydantic.BaseModel, RespT: pydantic.BaseModel]:
     rate_limit: str | None = None
     audit_action: bool = False
     log_request_body: bool = True
+    tags: list[str] | None = None
 
 
 async def validation_exception_handler(_request, exc):
@@ -167,6 +168,7 @@ class WebServer:
                 operation_id=endpoint.__name__,
                 response_model_exclude_none=True,
                 response_model_exclude_unset=True,
+                tags=route.tags,
             )
 
         app.add_api_route(

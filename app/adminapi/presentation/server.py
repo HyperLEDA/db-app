@@ -250,6 +250,7 @@ If two rows were identical this method will only insert the last one.""",
                 requires_auth=True,
                 audit_action=True,
                 log_request_body=False,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/source",
@@ -259,6 +260,7 @@ If two rows were identical this method will only insert the last one.""",
                 "Creates new source entry in the database for internal communication and unpublished articles.",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/table",
@@ -271,6 +273,7 @@ previously created table without altering its schema. The bibliography for the p
 bibcode may still be created or updated.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/table",
@@ -366,6 +369,7 @@ Only provided fields will be updated; omitted fields will remain unchanged.
 ```""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/records/crossmatch",
@@ -400,6 +404,7 @@ At least one status block must be present.
 ```""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/records/pgcs",
@@ -416,6 +421,7 @@ At least one status block must be present.
   for all such records in the request. No crossmatch precondition.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/pgc/merge",
@@ -426,6 +432,7 @@ At least one status block must be present.
 Each merge maps source PGCs onto one target PGC. Source PGC identifiers themselves are not removed.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/data/structured",
@@ -462,6 +469,7 @@ For every column that has unit metadata in the database, the request must includ
 """,
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/data/structured/upload",
@@ -471,6 +479,7 @@ For every column that has unit metadata in the database, the request must includ
                 """Start a task to upload data from a layer 0 table into a layer 1 catalog.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/tasks/crossmatch",
@@ -480,6 +489,7 @@ For every column that has unit metadata in the database, the request must includ
                 """Start a task to cross-identify records in a layer 0 table against layer 2 objects.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/tasks/crossmatch/preview",
@@ -500,6 +510,7 @@ For every column that has unit metadata in the database, the request must includ
                 """Start a task that collects candidate PGCs for records in a layer 0 table.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/tasks/select-crossmatch/preview",
@@ -517,6 +528,7 @@ For every column that has unit metadata in the database, the request must includ
                 """Start a task that assigns PGCs from crossmatch results with at most one candidate.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/tasks/submit-crossmatch/preview",
@@ -537,6 +549,7 @@ For every column that has unit metadata in the database, the request must includ
                 """Start a task that assigns PGCs from crossmatch candidates using a rules engine.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v2/tasks/submit-crossmatch/preview",
@@ -557,6 +570,7 @@ For every column that has unit metadata in the database, the request must includ
                 """Start a task that assigns PGCs from a single manual crossmatch choice per record.""",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/tasks/submit-crossmatch-manual/preview",
@@ -611,6 +625,7 @@ Syntax errors and missing columns are reported per field in `errors`; other fiel
                 "Creates a row in a table marked with type reference.",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/references/{schema}/{table}/rows",
@@ -620,6 +635,7 @@ Syntax errors and missing columns are reported per field in `errors`; other fiel
                 "Partially updates a row in a table marked with type reference.",
                 requires_auth=True,
                 audit_action=True,
+                tags=["write"],
             ),
             server.Route(
                 "/v1/references/{schema}/{table}/fields/{field}/options",
