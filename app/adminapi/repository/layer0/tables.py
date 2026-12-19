@@ -334,6 +334,7 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
             )
 
         rows = self._storage.query(query, params=params)
+        table_candidates = self._fetch_table_candidates([str(row["id"]) for row in rows])
         original_by_id = self._fetch_original_data(rows)
         result: list[model.TableRecord] = []
         for row in rows:
@@ -343,7 +344,14 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                 pgc_val = None
             raw_triage = row.get("triage_status")
             triage_val = raw_triage if raw_triage is not None else "unprocessed"
-            candidates = metadata_to_candidates(row.get("crossmatch_metadata"))
+            candidates = list(
+                dict.fromkeys(
+                    [
+                        *table_candidates.get(record_id, []),
+                        *metadata_to_candidates(row.get("crossmatch_metadata")),
+                    ]
+                )
+            )
             result.append(
                 model.TableRecord(
                     id=record_id,
@@ -457,6 +465,27 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         parts.append(sql.SQL(" LIMIT %s OFFSET %s"))
         query_params.extend([limit, row_offset])
         return sql.Composed(parts), query_params
+
+    def _fetch_table_candidates(self, record_ids: Sequence[str]) -> dict[str, list[int]]:
+        if not record_ids:
+            return {}
+        candidate_rows = self._storage.query(
+            """
+            SELECT record_id, pgc
+            FROM layer0.crossmatch_candidates
+            WHERE record_id = ANY(%s)
+            ORDER BY record_id, pgc NULLS LAST
+            """,
+            params=[list(record_ids)],
+        )
+        candidates: dict[str, list[int]] = {}
+        for row in candidate_rows:
+            record_id = str(row["record_id"])
+            candidates.setdefault(record_id, [])
+            pgc = row.get("pgc")
+            if pgc is not None:
+                candidates[record_id].append(int(pgc))
+        return candidates
 
     def _fetch_original_data(self, rows: Sequence[Any]) -> dict[str, dict[str, Any]]:
         ids_by_table: dict[str, list[str]] = {}
