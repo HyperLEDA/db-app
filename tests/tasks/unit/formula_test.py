@@ -1,8 +1,10 @@
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pydantic
 import pytest
+from astropy import coordinates
 from astropy import units as u
 
 from app.lib import formula
@@ -158,5 +160,85 @@ def test_new_functions_in_help() -> None:
         "num",
         "normalize_name",
         "round",
+        "to_icrs_ra",
+        "to_icrs_dec",
     ):
         assert f"`{name}(" in help_text
+
+
+def _assert_icrs_matches(ra_icrs: u.Quantity, dec_icrs: u.Quantity, expected: coordinates.SkyCoord) -> None:
+    expected_ra: u.Quantity = expected.ra
+    expected_dec: u.Quantity = expected.dec
+    assert ra_icrs.unit == u.Unit("deg") and dec_icrs.unit == u.Unit("deg")
+    ra_values = np.asarray(ra_icrs.to_value(u.Unit("deg")), dtype=float)
+    dec_values = np.asarray(dec_icrs.to_value(u.Unit("deg")), dtype=float)
+    if ra_values.shape == ():
+        assert float(ra_values) == pytest.approx(float(expected_ra.to_value(u.Unit("deg"))))
+        assert float(dec_values) == pytest.approx(float(expected_dec.to_value(u.Unit("deg"))))
+        return
+    assert ra_values.tolist() == pytest.approx(np.asarray(expected_ra.to_value(u.Unit("deg")), dtype=float).tolist())
+    assert dec_values.tolist() == pytest.approx(np.asarray(expected_dec.to_value(u.Unit("deg")), dtype=float).tolist())
+
+
+def test_to_icrs_from_b1950_matches_fk4_transform() -> None:
+    ra_h = [3.9759169, 0.6666907, 23.9569505]
+    dec = [-62.61174, 40.9951518, 0.4233022]
+    expected = coordinates.SkyCoord(
+        ra=np.asarray(ra_h) * u.Unit("hourangle"),
+        dec=np.asarray(dec) * u.Unit("deg"),
+        frame=coordinates.FK4(equinox="B1950"),
+    ).icrs
+    for ra_unit in ("h", "hourangle"):
+        columns = {"ra": (ra_unit, ra_h), "dec": ("deg", dec)}
+        _assert_icrs_matches(
+            _run('to_icrs_ra(col("ra"), col("dec"), "B1950")', columns),
+            _run('to_icrs_dec(col("ra"), col("dec"), "b1950")', columns),
+            expected,
+        )
+
+    scalar = coordinates.SkyCoord(
+        ra=3.9759169 * u.Unit("hourangle"),
+        dec=-62.61174 * u.Unit("deg"),
+        frame=coordinates.FK4(equinox="B1950"),
+    ).icrs
+    _assert_icrs_matches(
+        _run('to_icrs_ra(3.9759169 * 15 * deg, -62.61174 * deg, "fk4")'),
+        _run('to_icrs_dec(3.9759169 * 15 * deg, -62.61174 * deg, "fk4")'),
+        scalar,
+    )
+
+    with pytest.raises(formula.ExpressionEvaluationError, match="parse with to_deg"):
+        _run(
+            'to_icrs_ra(col("ra"), col("dec"), "B1950")',
+            {"ra": ("", ["00 02 08.4"]), "dec": ("", ["+16 35 13"])},
+        )
+
+
+def test_to_icrs_from_other_frames() -> None:
+    lon = [120.0, 208.711]
+    lat = [41.0, 4.33]
+    columns = {"lon": ("deg", lon), "lat": ("deg", lat)}
+    galactic = coordinates.SkyCoord(
+        l=np.asarray(lon) * u.Unit("deg"),
+        b=np.asarray(lat) * u.Unit("deg"),
+        frame="galactic",
+    ).icrs
+    _assert_icrs_matches(
+        _run('to_icrs_ra(col("lon"), col("lat"), "galactic")', columns),
+        _run('to_icrs_dec(col("lon"), col("lat"), "galactic")', columns),
+        galactic,
+    )
+
+    j2000 = coordinates.SkyCoord(
+        ra=np.asarray(lon) * u.Unit("deg"),
+        dec=np.asarray(lat) * u.Unit("deg"),
+        frame=coordinates.FK5(equinox="J2000"),
+    ).icrs
+    _assert_icrs_matches(
+        _run('to_icrs_ra(col("lon"), col("lat"), "J2000")', columns),
+        _run('to_icrs_dec(col("lon"), col("lat"), "J2000")', columns),
+        j2000,
+    )
+
+    with pytest.raises(formula.ExpressionEvaluationError, match="unknown coordinate frame"):
+        _run('to_icrs_ra(120 * deg, 41 * deg, "not-a-frame")')

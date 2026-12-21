@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import final
 
 import numpy as np
-from astropy import coordinates
+from astropy import coordinates, time
 from astropy import units as u
 
 from app.lib import designation_normalization
@@ -211,6 +211,68 @@ def _round(x: object, ndigits: object) -> u.Quantity:
     return np.round(_to_quantity(x), int(_int(ndigits)))
 
 
+def _coord_angle(value: object, name: str, *, hours_as_hourangle: bool) -> u.Quantity:
+    text = value.data if isinstance(value, values.TextValue) else value
+    if isinstance(text, str) or (isinstance(text, np.ndarray) and text.dtype.kind in "US"):
+        raise TypeError(f"{name} expected an angle, got text; parse with to_deg() first")
+    if hours_as_hourangle and isinstance(value, u.Quantity) and value.unit.is_equivalent(u.Unit("h")):
+        return value.to_value(u.Unit("h")) * u.Unit("hourangle")
+    return _as_angle(value, u.Unit("deg"))
+
+
+def _parse_coord_frame(frame: object) -> str | coordinates.BaseCoordinateFrame:
+    if not isinstance(frame, str):
+        raise TypeError(f"frame expected a string, got {type(frame).__name__}")
+    key = frame.strip().lower()
+    if key in {"icrs", "fk5", "galactic", "supergalactic"}:
+        return key
+    if key == "fk4":
+        return coordinates.FK4(equinox="B1950")
+    try:
+        equinox = time.Time(frame.strip())
+    except (ValueError, TypeError, OSError) as e:
+        raise ValueError(
+            f"unknown coordinate frame {frame!r}; expected icrs, fk4, fk5, galactic, "
+            "supergalactic, or an equinox like B1950 or J2000"
+        ) from e
+    if key.startswith("b"):
+        return coordinates.FK4(equinox=equinox)
+    if key.startswith("j"):
+        return coordinates.FK5(equinox=equinox)
+    raise ValueError(f"equinox {frame!r} must start with B or J")
+
+
+def _coord_to_icrs(lon: object, lat: object, frame: object) -> coordinates.SkyCoord:
+    parsed = _parse_coord_frame(frame)
+    if parsed == "galactic":
+        return coordinates.SkyCoord(
+            l=_coord_angle(lon, "lon", hours_as_hourangle=False),
+            b=_coord_angle(lat, "lat", hours_as_hourangle=False),
+            frame="galactic",
+        ).icrs
+    if parsed == "supergalactic":
+        return coordinates.SkyCoord(
+            sgl=_coord_angle(lon, "lon", hours_as_hourangle=False),
+            sgb=_coord_angle(lat, "lat", hours_as_hourangle=False),
+            frame="supergalactic",
+        ).icrs
+    return coordinates.SkyCoord(
+        ra=_coord_angle(lon, "lon", hours_as_hourangle=True),
+        dec=_coord_angle(lat, "lat", hours_as_hourangle=False),
+        frame=parsed,
+    ).icrs
+
+
+def _to_icrs_ra(lon: object, lat: object, frame: object) -> u.Quantity:
+    converted: u.Quantity = _coord_to_icrs(lon, lat, frame).ra
+    return converted.to(u.Unit("deg"))
+
+
+def _to_icrs_dec(lon: object, lat: object, frame: object) -> u.Quantity:
+    converted: u.Quantity = _coord_to_icrs(lon, lat, frame).dec
+    return converted.to(u.Unit("deg"))
+
+
 COL_FUNCTION = FunctionDef("col", "Rawdata column", placeholder='"${1:name}"')
 
 FUNCTIONS: tuple[FunctionDef, ...] = (
@@ -346,6 +408,22 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
         "Slow on text, parses each value separately. Prefer numeric columns with units, "
         'e.g. col("ra") or col("ra_h") / unit("h") * 15 * deg',
         _to_deg,
+    ),
+    FunctionDef(
+        "to_icrs_ra",
+        "ICRS right ascension in degrees from coordinates in the given frame; "
+        'frame is a name such as "B1950", "J2000", "fk4", "fk5", "icrs", "galactic", or "supergalactic". '
+        "Dimensionless inputs are degrees, and equatorial hour units are treated as hourangle",
+        _to_icrs_ra,
+        placeholder='${1:lon}, ${2:lat}, "${3:frame}"',
+    ),
+    FunctionDef(
+        "to_icrs_dec",
+        "ICRS declination in degrees from coordinates in the given frame; "
+        'frame is a name such as "B1950", "J2000", "fk4", "fk5", "icrs", "galactic", or "supergalactic". '
+        "Dimensionless inputs are degrees, and equatorial hour units are treated as hourangle",
+        _to_icrs_dec,
+        placeholder='${1:lon}, ${2:lat}, "${3:frame}"',
     ),
     FunctionDef(
         "unit",
