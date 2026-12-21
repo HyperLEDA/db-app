@@ -227,27 +227,36 @@ def test_zero_redshift_at_cmb_frame_direction_is_solar_motion() -> None:
     assert _kms(got) == pytest.approx(370.06, abs=0.05)
 
 
-def test_velocity_frames_match_cited_definitions() -> None:
-    lsr = phys.VELOCITY_FRAMES["lsr"]
-    assert float(lsr.lon.to_value(u.Unit("deg"))) == pytest.approx(56.16, abs=0.01)
-    assert float(lsr.lat.to_value(u.Unit("deg"))) == pytest.approx(22.76, abs=0.01)
-    assert _kms(lsr.vel) == pytest.approx(20.0)
-    assert phys.VELOCITY_FRAMES["lsrk"] == lsr
-
-    lsrd = phys.VELOCITY_FRAMES["lsrd"]
-    assert _kms(lsrd.vel) == pytest.approx(np.hypot(np.hypot(11.1, 12.24), 7.25))
-
-    gsr = phys.VELOCITY_FRAMES["gsr"]
-    assert float(gsr.lon.to_value(u.Unit("deg"))) == pytest.approx(87.8, abs=0.05)
-    assert float(gsr.lat.to_value(u.Unit("deg"))) == pytest.approx(1.7, abs=0.05)
-    assert _kms(gsr.vel) == pytest.approx(232.3, abs=0.05)
-
-    local_group = phys.VELOCITY_FRAMES["local_group"]
-    assert float(local_group.lon.to_value(u.Unit("deg"))) == pytest.approx(94.0)
-    assert float(local_group.lat.to_value(u.Unit("deg"))) == pytest.approx(-2.7)
-    assert _kms(local_group.vel) == pytest.approx(301.0)
-
-    cmb = phys.VELOCITY_FRAMES["cmb"]
-    assert float(cmb.lon.to_value(u.Unit("deg"))) == pytest.approx(263.914)
-    assert float(cmb.lat.to_value(u.Unit("deg"))) == pytest.approx(48.2646)
-    assert _kms(cmb.vel) == pytest.approx(370.06)
+@pytest.mark.parametrize(
+    ("name", "lon", "lat", "vel", "abs_lon", "abs_lat", "abs_vel"),
+    [
+        ("heliocentric", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        ("lsr", 56.16, 22.76, 20.0, 0.01, 0.01, 0.0),
+        ("lsrk", 56.16, 22.76, 20.0, 0.01, 0.01, 0.0),
+        (
+            "lsrd",
+            47.79628626384542,
+            23.69031810716205,
+            float(np.hypot(np.hypot(11.1, 12.24), 7.25)),
+            1e-12,
+            1e-12,
+            1e-12,
+        ),
+        ("gsr", 87.8, 1.7, 232.3, 0.05, 0.05, 0.05),
+        ("local_group", 94.0, -2.7, 301.0, 0.0, 0.0, 0.0),
+        ("cmb", 263.914, 48.2646, 370.06, 0.0, 0.0, 0.0),
+    ],
+)
+def test_velocity_frames_match_cited_definitions(
+    name: str,
+    lon: float,
+    lat: float,
+    vel: float,
+    abs_lon: float,
+    abs_lat: float,
+    abs_vel: float,
+) -> None:
+    frame = phys.VELOCITY_FRAMES[name]
+    assert float(frame.lon.to_value(u.Unit("deg"))) == pytest.approx(lon, abs=abs_lon)
+    assert float(frame.lat.to_value(u.Unit("deg"))) == pytest.approx(lat, abs=abs_lat)
+    assert _kms(frame.vel) == pytest.approx(vel, abs=abs_vel)

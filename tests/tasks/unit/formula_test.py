@@ -171,94 +171,155 @@ def _assert_icrs_matches(ra_icrs: u.Quantity, dec_icrs: u.Quantity, expected: co
     expected_ra: u.Quantity = expected.ra
     expected_dec: u.Quantity = expected.dec
     assert ra_icrs.unit == u.Unit("deg") and dec_icrs.unit == u.Unit("deg")
-    ra_values = np.asarray(ra_icrs.to_value(u.Unit("deg")), dtype=float)
-    dec_values = np.asarray(dec_icrs.to_value(u.Unit("deg")), dtype=float)
-    if ra_values.shape == ():
-        assert float(ra_values) == pytest.approx(float(expected_ra.to_value(u.Unit("deg"))))
-        assert float(dec_values) == pytest.approx(float(expected_dec.to_value(u.Unit("deg"))))
-        return
-    assert ra_values.tolist() == pytest.approx(np.asarray(expected_ra.to_value(u.Unit("deg")), dtype=float).tolist())
-    assert dec_values.tolist() == pytest.approx(np.asarray(expected_dec.to_value(u.Unit("deg")), dtype=float).tolist())
-
-
-def test_to_icrs_from_b1950_matches_fk4_transform() -> None:
-    ra_h = [3.9759169, 0.6666907, 23.9569505]
-    dec = [-62.61174, 40.9951518, 0.4233022]
-    expected = coordinates.SkyCoord(
-        ra=np.asarray(ra_h) * u.Unit("hourangle"),
-        dec=np.asarray(dec) * u.Unit("deg"),
-        frame=coordinates.FK4(equinox="B1950"),
-    ).icrs
-    for ra_unit in ("h", "hourangle"):
-        columns = {"ra": (ra_unit, ra_h), "dec": ("deg", dec)}
-        _assert_icrs_matches(
-            _run('to_icrs_ra(col("ra"), col("dec"), "B1950")', columns),
-            _run('to_icrs_dec(col("ra"), col("dec"), "b1950")', columns),
-            expected,
-        )
-
-    scalar = coordinates.SkyCoord(
-        ra=3.9759169 * u.Unit("hourangle"),
-        dec=-62.61174 * u.Unit("deg"),
-        frame=coordinates.FK4(equinox="B1950"),
-    ).icrs
-    _assert_icrs_matches(
-        _run('to_icrs_ra(3.9759169 * 15 * deg, -62.61174 * deg, "fk4")'),
-        _run('to_icrs_dec(3.9759169 * 15 * deg, -62.61174 * deg, "fk4")'),
-        scalar,
+    ra_values = np.asarray(ra_icrs.to_value(u.Unit("deg")), dtype=float).reshape(-1)
+    dec_values = np.asarray(dec_icrs.to_value(u.Unit("deg")), dtype=float).reshape(-1)
+    assert ra_values.tolist() == pytest.approx(
+        np.asarray(expected_ra.to_value(u.Unit("deg")), dtype=float).reshape(-1).tolist()
+    )
+    assert dec_values.tolist() == pytest.approx(
+        np.asarray(expected_dec.to_value(u.Unit("deg")), dtype=float).reshape(-1).tolist()
     )
 
-    with pytest.raises(formula.ExpressionEvaluationError, match="parse with to_deg"):
-        _run(
-            'to_icrs_ra(col("ra"), col("dec"), "B1950")',
-            {"ra": ("", ["00 02 08.4"]), "dec": ("", ["+16 35 13"])},
-        )
+
+_B1950_RA_H = [3.9759169, 0.6666907, 23.9569505]
+_B1950_DEC = [-62.61174, 40.9951518, 0.4233022]
+_FRAME_LON = [120.0, 208.711]
+_FRAME_LAT = [41.0, 4.33]
 
 
-def test_to_icrs_from_other_frames() -> None:
-    lon = [120.0, 208.711]
-    lat = [41.0, 4.33]
-    columns = {"lon": ("deg", lon), "lat": ("deg", lat)}
-    galactic = coordinates.SkyCoord(
+def _expected_icrs(lon: list[float], lat: list[float], frame: str) -> coordinates.SkyCoord:
+    if frame == "fk4":
+        return coordinates.SkyCoord(
+            ra=np.asarray(lon) * u.Unit("hourangle"),
+            dec=np.asarray(lat) * u.Unit("deg"),
+            frame=coordinates.FK4(equinox="B1950"),
+        ).icrs
+    if frame == "j2000":
+        return coordinates.SkyCoord(
+            ra=np.asarray(lon) * u.Unit("deg"),
+            dec=np.asarray(lat) * u.Unit("deg"),
+            frame=coordinates.FK5(equinox="J2000"),
+        ).icrs
+    return coordinates.SkyCoord(
         l=np.asarray(lon) * u.Unit("deg"),
         b=np.asarray(lat) * u.Unit("deg"),
         frame="galactic",
     ).icrs
+
+
+@pytest.mark.parametrize(
+    ("ra_source", "dec_source", "columns", "lon", "lat", "expected_frame"),
+    [
+        (
+            'to_icrs_ra(col("ra"), col("dec"), "B1950")',
+            'to_icrs_dec(col("ra"), col("dec"), "B1950")',
+            {"ra": ("hourangle", _B1950_RA_H), "dec": ("deg", _B1950_DEC)},
+            _B1950_RA_H,
+            _B1950_DEC,
+            "fk4",
+        ),
+        (
+            'to_icrs_ra(col("ra"), col("dec"), "b1950")',
+            'to_icrs_dec(col("ra"), col("dec"), "b1950")',
+            {"ra": ("h", _B1950_RA_H), "dec": ("deg", _B1950_DEC)},
+            _B1950_RA_H,
+            _B1950_DEC,
+            "fk4",
+        ),
+        (
+            'to_icrs_ra(3.9759169 * 15 * deg, -62.61174 * deg, "fk4")',
+            'to_icrs_dec(3.9759169 * 15 * deg, -62.61174 * deg, "fk4")',
+            {},
+            [3.9759169],
+            [-62.61174],
+            "fk4",
+        ),
+        (
+            'to_icrs_ra(col("lon"), col("lat"), "galactic")',
+            'to_icrs_dec(col("lon"), col("lat"), "galactic")',
+            {"lon": ("deg", _FRAME_LON), "lat": ("deg", _FRAME_LAT)},
+            _FRAME_LON,
+            _FRAME_LAT,
+            "galactic",
+        ),
+        (
+            'to_icrs_ra(col("lon"), col("lat"), "J2000")',
+            'to_icrs_dec(col("lon"), col("lat"), "J2000")',
+            {"lon": ("deg", _FRAME_LON), "lat": ("deg", _FRAME_LAT)},
+            _FRAME_LON,
+            _FRAME_LAT,
+            "j2000",
+        ),
+    ],
+)
+def test_to_icrs_from_frames(
+    ra_source: str,
+    dec_source: str,
+    columns: dict[str, tuple[str, list[float]]],
+    lon: list[float],
+    lat: list[float],
+    expected_frame: str,
+) -> None:
     _assert_icrs_matches(
-        _run('to_icrs_ra(col("lon"), col("lat"), "galactic")', columns),
-        _run('to_icrs_dec(col("lon"), col("lat"), "galactic")', columns),
-        galactic,
+        _run(ra_source, columns),
+        _run(dec_source, columns),
+        _expected_icrs(lon, lat, expected_frame),
     )
 
-    j2000 = coordinates.SkyCoord(
-        ra=np.asarray(lon) * u.Unit("deg"),
-        dec=np.asarray(lat) * u.Unit("deg"),
-        frame=coordinates.FK5(equinox="J2000"),
-    ).icrs
-    _assert_icrs_matches(
-        _run('to_icrs_ra(col("lon"), col("lat"), "J2000")', columns),
-        _run('to_icrs_dec(col("lon"), col("lat"), "J2000")', columns),
-        j2000,
-    )
 
-    with pytest.raises(formula.ExpressionEvaluationError, match="unknown coordinate frame"):
-        _run('to_icrs_ra(120 * deg, 41 * deg, "not-a-frame")')
+@pytest.mark.parametrize(
+    ("source", "columns", "match"),
+    [
+        (
+            'to_icrs_ra(col("ra"), col("dec"), "B1950")',
+            {"ra": ("", ["00 02 08.4"]), "dec": ("", ["+16 35 13"])},
+            "parse with to_deg",
+        ),
+        ('to_icrs_ra(120 * deg, 41 * deg, "not-a-frame")', None, "unknown coordinate frame"),
+        (
+            'to_heliocentric_cz(429 * unit("km/s"), 10 * deg, 20 * deg, "not-a-frame")',
+            None,
+            "unknown velocity frame",
+        ),
+    ],
+)
+def test_frame_conversion_errors(
+    source: str,
+    columns: dict[str, tuple[str, list[str]]] | None,
+    match: str,
+) -> None:
+    with pytest.raises(formula.ExpressionEvaluationError, match=match):
+        _run(source, columns)
 
 
-def test_to_heliocentric_cz_inverts_frame_correction() -> None:
-    ra = 207.88916666666663
-    dec = 0.66
-    v_lsr = 429.0
-    columns = {"cz": ("km/s", [v_lsr]), "ra": ("deg", [ra]), "dec": ("deg", [dec])}
-    helio = _run('to_heliocentric_cz(col("cz"), col("ra"), col("dec"), "lsr")', columns)
+@pytest.mark.parametrize(
+    ("source", "columns", "expected"),
+    [
+        (
+            'to_heliocentric_cz(col("cz"), col("ra"), col("dec"), "lsr")',
+            {
+                "cz": ("km/s", [429.0]),
+                "ra": ("deg", [207.88916666666663]),
+                "dec": ("deg", [0.66]),
+            },
+            [421.0412594244355],
+        ),
+        (
+            'to_heliocentric_cz(col("cz"), col("ra"), col("dec"), "heliocentric")',
+            {
+                "cz": ("km/s", [528.0]),
+                "ra": ("deg", [207.88916666666663]),
+                "dec": ("deg", [0.66]),
+            },
+            [528.0],
+        ),
+    ],
+)
+def test_to_heliocentric_cz_inverts_frame_correction(
+    source: str,
+    columns: dict[str, tuple[str, list[float]]],
+    expected: list[float],
+) -> None:
+    helio = _run(source, columns)
     assert helio.unit == u.Unit("km/s")
-    assert helio.value.tolist() == pytest.approx([421.0412594244355])
-
-    identity = _run(
-        'to_heliocentric_cz(col("cz"), col("ra"), col("dec"), "heliocentric")',
-        {"cz": ("km/s", [528.0]), "ra": ("deg", [ra]), "dec": ("deg", [dec])},
-    )
-    assert identity.value.tolist() == pytest.approx([528.0])
-
-    with pytest.raises(formula.ExpressionEvaluationError, match="unknown velocity frame"):
-        _run('to_heliocentric_cz(429 * unit("km/s"), 10 * deg, 20 * deg, "not-a-frame")')
+    assert helio.value.tolist() == pytest.approx(expected)
