@@ -162,6 +162,7 @@ def test_new_functions_in_help() -> None:
         "round",
         "to_icrs_ra",
         "to_icrs_dec",
+        "to_heliocentric_cz",
     ):
         assert f"`{name}(" in help_text
 
@@ -242,3 +243,22 @@ def test_to_icrs_from_other_frames() -> None:
 
     with pytest.raises(formula.ExpressionEvaluationError, match="unknown coordinate frame"):
         _run('to_icrs_ra(120 * deg, 41 * deg, "not-a-frame")')
+
+
+def test_to_heliocentric_cz_inverts_frame_correction() -> None:
+    ra = 207.88916666666663
+    dec = 0.66
+    v_lsr = 429.0
+    columns = {"cz": ("km/s", [v_lsr]), "ra": ("deg", [ra]), "dec": ("deg", [dec])}
+    helio = _run('to_heliocentric_cz(col("cz"), col("ra"), col("dec"), "lsr")', columns)
+    assert helio.unit == u.Unit("km/s")
+    assert helio.value.tolist() == pytest.approx([421.0412594244355])
+
+    identity = _run(
+        'to_heliocentric_cz(col("cz"), col("ra"), col("dec"), "heliocentric")',
+        {"cz": ("km/s", [528.0]), "ra": ("deg", [ra]), "dec": ("deg", [dec])},
+    )
+    assert identity.value.tolist() == pytest.approx([528.0])
+
+    with pytest.raises(formula.ExpressionEvaluationError, match="unknown velocity frame"):
+        _run('to_heliocentric_cz(429 * unit("km/s"), 10 * deg, 20 * deg, "not-a-frame")')

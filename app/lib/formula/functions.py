@@ -10,6 +10,7 @@ from astropy import units as u
 
 from app.lib import designation_normalization
 from app.lib.formula import values
+from app.lib.physics import velocity
 
 
 @final
@@ -273,6 +274,48 @@ def _to_icrs_dec(lon: object, lat: object, frame: object) -> u.Quantity:
     return converted.to(u.Unit("deg"))
 
 
+def _as_kms(value: object) -> u.Quantity:
+    quantity = _to_quantity(value)
+    if quantity.unit.is_equivalent(u.Unit("")):
+        return quantity.to_value(u.Unit("")) * u.Unit("km/s")
+    return quantity.to(u.Unit("km/s"))
+
+
+def _parse_velocity_frame(frame: object) -> velocity.VelocityFrame:
+    if not isinstance(frame, str):
+        raise TypeError(f"frame expected a string, got {type(frame).__name__}")
+    key = frame.strip().lower()
+    try:
+        return velocity.VELOCITY_FRAMES[key]
+    except KeyError as e:
+        known = ", ".join(sorted(velocity.VELOCITY_FRAMES))
+        raise ValueError(f"unknown velocity frame {frame!r}; expected one of {known}") from e
+
+
+def _to_heliocentric_cz(cz: object, ra: object, dec: object, frame: object) -> u.Quantity:
+    source = _parse_velocity_frame(frame)
+    ra_q = _coord_angle(ra, "ra", hours_as_hourangle=True)
+    dec_q = _coord_angle(dec, "dec", hours_as_hourangle=False)
+    galactic = coordinates.SkyCoord(ra=ra_q, dec=dec_q, frame="icrs").galactic
+    lon: u.Quantity = galactic.l
+    lat: u.Quantity = galactic.b
+    inverted = velocity.VelocityFrame(
+        lon=source.lon,
+        lat=source.lat,
+        vel=-source.vel,
+        e_lon=source.e_lon,
+        e_lat=source.e_lat,
+        e_vel=source.e_vel,
+    )
+    helio, _ = velocity.velocity_wrt_frame(
+        _as_kms(cz),
+        lon.to(u.Unit("deg")),
+        lat.to(u.Unit("deg")),
+        inverted,
+    )
+    return helio
+
+
 COL_FUNCTION = FunctionDef("col", "Rawdata column", placeholder='"${1:name}"')
 
 FUNCTIONS: tuple[FunctionDef, ...] = (
@@ -424,6 +467,14 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
         "Dimensionless inputs are degrees, and equatorial hour units are treated as hourangle",
         _to_icrs_dec,
         placeholder='${1:lon}, ${2:lat}, "${3:frame}"',
+    ),
+    FunctionDef(
+        "to_heliocentric_cz",
+        "Heliocentric cz in km/s from a velocity in the given rest frame; "
+        'frame is a name such as "heliocentric", "lsr", "lsrk", "lsrd", '
+        '"gsr", "local_group", or "cmb". RA/Dec are ICRS; dimensionless cz is km/s',
+        _to_heliocentric_cz,
+        placeholder='${1:cz}, ${2:ra}, ${3:dec}, "${4:frame}"',
     ),
     FunctionDef(
         "unit",

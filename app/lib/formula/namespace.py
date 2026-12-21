@@ -49,4 +49,5 @@ Available constants: {constants}.
 - Text slicing and concatenation: `"NGC " + slice(col("name"), 3, 7)`
 - Normalize a designation: `normalize_name(col("name"))`
 - Parse text to a number: `num(slice(col("id"), 1, 5)) * deg`
-- Convert coordinates to ICRS: `to_icrs_ra(col("al1950"), col("de1950"), "B1950")`"""
+- Convert coordinates to ICRS: `to_icrs_ra(col("al1950"), col("de1950"), "B1950")`
+- Convert a velocity to heliocentric cz: `to_heliocentric_cz(col("VLSR"), col("ra"), col("dec"), "lsr")`"""

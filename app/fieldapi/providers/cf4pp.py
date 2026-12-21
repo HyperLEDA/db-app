@@ -141,9 +141,9 @@ class CF4PPProvider(provider_interface.DistanceProvider):
         redshift_error = np.array([target.e_z for target in targets], dtype=np.float64)
         lon, lat = astronomy.equatorial_to_galactic_radians(ra_deg, dec_deg)
         zeros = np.zeros(redshift.shape, dtype=float)
-        cmb = phys.APEXES["cmb"]
-        # Propagate redshift measurement error only; apex-parameter errors are zeroed.
-        apex = phys.Apex(
+        cmb = phys.VELOCITY_FRAMES["cmb"]
+        # Propagate redshift measurement error only; frame-parameter errors are zeroed.
+        frame = phys.VelocityFrame(
             lon=cmb.lon,
             lat=cmb.lat,
             vel=cmb.vel,
@@ -151,11 +151,11 @@ class CF4PPProvider(provider_interface.DistanceProvider):
             e_lat=0.0 * u.Unit("deg"),
             e_vel=0.0 * u.Unit("km/s"),
         )
-        velocity, error = phys.velocity_wrt_apex(
+        velocity, error = phys.velocity_wrt_frame(
             phys.heliocentric_z_to_cz(u.Quantity(redshift, u.dimensionless_unscaled)),
             u.Quantity(lon, u.Unit("rad")),
             u.Quantity(lat, u.Unit("rad")),
-            apex,
+            frame,
             e_cz=phys.heliocentric_z_to_cz(u.Quantity(redshift_error, u.dimensionless_unscaled)),
             e_lon=u.Quantity(zeros, u.Unit("rad")),
             e_lat=u.Quantity(zeros, u.Unit("rad")),

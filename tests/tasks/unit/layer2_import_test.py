@@ -392,10 +392,10 @@ def _velocity_inputs() -> tuple[table.QTable, table.QTable]:
     return agg, icrs
 
 
-def _zero_apexes(*names: str) -> dict[str, phys.Apex]:
+def _zero_frames(*names: str) -> dict[str, phys.VelocityFrame]:
     deg = u.Unit("deg")
     kms = u.Unit("km/s")
-    apex = phys.Apex(
+    frame = phys.VelocityFrame(
         lon=0.0 * deg,
         e_lon=0.0 * deg,
         lat=0.0 * deg,
@@ -403,23 +403,23 @@ def _zero_apexes(*names: str) -> dict[str, phys.Apex]:
         vel=0.0 * kms,
         e_vel=0.0 * kms,
     )
-    return dict.fromkeys(names, apex)
+    return dict.fromkeys(names, frame)
 
 
 def test_velocity_skips_pgc_without_icrs() -> None:
     agg, icrs = _velocity_inputs()
-    rows = layer2_import_redshift.build_velocity_rows(agg, icrs, _zero_apexes("heliocentric"))
+    rows = layer2_import_redshift.build_velocity_rows(agg, icrs, _zero_frames("heliocentric"))
     assert list(rows["pgc"]) == [2]
 
 
-def test_velocity_one_row_per_apex() -> None:
+def test_velocity_one_row_per_frame() -> None:
     agg, icrs = _velocity_inputs()
-    rows = layer2_import_redshift.build_velocity_rows(agg, icrs, _zero_apexes("heliocentric", "local_group", "cmb"))
+    rows = layer2_import_redshift.build_velocity_rows(agg, icrs, _zero_frames("heliocentric", "local_group", "cmb"))
     assert list(rows["apex"]) == ["heliocentric", "local_group", "cmb"]
 
 
 def test_velocity_heliocentric_matches_cz() -> None:
     agg, icrs = _velocity_inputs()
-    rows = layer2_import_redshift.build_velocity_rows(agg, icrs, _zero_apexes("heliocentric"))
+    rows = layer2_import_redshift.build_velocity_rows(agg, icrs, _zero_frames("heliocentric"))
     assert float(rows["v"][0].to_value(u.Unit("km/s"))) == pytest.approx(2000.0)
     assert float(rows["e_v"][0].to_value(u.Unit("km/s"))) == pytest.approx(20.0)
