@@ -1,3 +1,5 @@
+import os
+import signal
 import socket
 import subprocess
 import time
@@ -38,11 +40,19 @@ def wait_for_server(
 
         if time.monotonic() >= deadline:
             if process is not None:
-                process.kill()
-                process.wait()
+                stop_process(process)
             raise RuntimeError(f"server did not become ready within {timeout}s: {url}")
 
         time.sleep(poll_interval)
+
+
+def stop_process(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        if process.poll() is None:
+            process.kill()
+    process.wait()
 
 
 class TestSession(requests.Session):
