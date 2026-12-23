@@ -252,17 +252,20 @@ class TableUploadManager:
             has_pgc = False
 
         triage_filter = r.triage_status.value if r.triage_status is not None else None
+        order_direction = "desc" if r.before_id is not None else "asc"
         errgr = concurrency.ErrorGroup()
         records_task = errgr.run(
             self._repo.fetch_records,
             table_name=r.table_name,
             limit=r.page_size,
             row_offset=r.page * r.page_size,
-            order_direction="asc",
+            order_direction=order_direction,
             has_pgc=has_pgc,
             pgc_value=r.pgc,
             triage_status=triage_filter,
             record_id=r.record_id,
+            after_id=r.after_id,
+            before_id=r.before_id,
         )
         schema_task: concurrency.TaskResult[postgres.TableInfo] | None = None
         if r.table_name is not None:

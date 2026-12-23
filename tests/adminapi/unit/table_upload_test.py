@@ -397,6 +397,20 @@ def test_get_records_passes_filters_and_schema_fallbacks(
     manager.get_records(adminapi.GetRecordsRequest(table_name="t", record_id="rec-1"))
     assert repo.fetch_records.call_args[1]["record_id"] == "rec-1"
 
+    manager.get_records(adminapi.GetRecordsRequest(pgc=42, after_id="rec-1", page=0, page_size=1))
+    assert repo.fetch_records.call_args[1]["pgc_value"] == 42
+    assert repo.fetch_records.call_args[1]["after_id"] == "rec-1"
+    assert repo.fetch_records.call_args[1]["before_id"] is None
+    assert repo.fetch_records.call_args[1]["order_direction"] == "asc"
+
+    manager.get_records(adminapi.GetRecordsRequest(table_name="t", before_id="rec-2", page=0, page_size=1))
+    assert repo.fetch_records.call_args[1]["before_id"] == "rec-2"
+    assert repo.fetch_records.call_args[1]["after_id"] is None
+    assert repo.fetch_records.call_args[1]["order_direction"] == "desc"
+
+    with pytest.raises(ValueError, match="after_id and before_id"):
+        adminapi.GetRecordsRequest(after_id="rec-1", before_id="rec-2")
+
     repo.fetch_records.return_value = [
         model.TableRecord(
             id="rec1",
