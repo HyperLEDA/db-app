@@ -21,8 +21,16 @@ class GetRecordsRequest(pydantic.BaseModel):
     page_size: int = 25
     pgc: int | None = None
     record_id: str | None = None
+    after_id: str | None = None
+    before_id: str | None = None
     upload_status: UploadStatus | None = None
     triage_status: CrossmatchTriageStatus | None = None
+
+    @pydantic.model_validator(mode="after")
+    def check_cursor_bounds(self) -> GetRecordsRequest:
+        if self.after_id is not None and self.before_id is not None:
+            raise ValueError("after_id and before_id cannot both be specified.")
+        return self
 
     @pydantic.model_validator(mode="after")
     def check_exclusive_pgc_filter(self) -> GetRecordsRequest:

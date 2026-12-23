@@ -97,9 +97,20 @@ class Repository(postgres.TransactionalPGRepository):
         pgc_value: int | None = None,
         triage_status: str | None = None,
         record_id: str | None = None,
+        after_id: str | None = None,
+        before_id: str | None = None,
     ) -> list[model.TableRecord]:
         return self._layer0_tables.fetch_records(
-            table_name, limit, row_offset, order_direction, has_pgc, pgc_value, triage_status, record_id
+            table_name,
+            limit,
+            row_offset,
+            order_direction,
+            has_pgc,
+            pgc_value,
+            triage_status,
+            record_id,
+            after_id,
+            before_id,
         )
 
     def count_rawdata(self, table_name: str, row_filter: sql.Composable | None = None) -> tuple[int, int]:

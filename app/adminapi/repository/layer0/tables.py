@@ -296,6 +296,8 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         pgc_value: int | None = None,
         triage_status: str | None = None,
         record_id: str | None = None,
+        after_id: str | None = None,
+        before_id: str | None = None,
     ) -> list[model.TableRecord]:
         record_filters: list[str] = []
         params: list[Any] = []
@@ -310,6 +312,12 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         if record_id is not None:
             record_filters.append("o.id = %s")
             params.append(record_id)
+        if after_id is not None:
+            record_filters.append("o.id > %s")
+            params.append(after_id)
+        if before_id is not None:
+            record_filters.append("o.id < %s")
+            params.append(before_id)
 
         direction = sql.SQL(order_direction if order_direction in ("asc", "desc") else "asc")
 

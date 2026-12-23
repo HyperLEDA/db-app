@@ -89,3 +89,33 @@ def test_layer1_getters_skip_null_required_fields() -> None:
         redshift = repo.get_redshift_records(["bad", "ok"])
     assert redshift[0] is None and redshift[1] is not None
     assert redshift[1].cz == 100.0 and redshift[1].e_cz == 100.0
+
+
+def test_fetch_records_applies_cursor_filters() -> None:
+    storage = mock.MagicMock()
+    storage.query.return_value = []
+
+    Layer0TableRepository(storage).fetch_records(
+        "sdss",
+        limit=1,
+        row_offset=0,
+        triage_status="pending",
+        after_id="rec-10",
+    )
+    table_query, table_params = storage.query.call_args.args[0], storage.query.call_args.kwargs["params"]
+    assert "o.id > %s" in table_query.as_string(None)
+    assert "ORDER BY o.id asc" in table_query.as_string(None)
+    assert table_params == ["rec-10", "pending", 1, 0, "sdss"]
+
+    storage.query.reset_mock()
+    Layer0TableRepository(storage).fetch_records(
+        None,
+        limit=1,
+        row_offset=0,
+        order_direction="desc",
+        before_id="rec-10",
+    )
+    all_query, all_params = storage.query.call_args.args[0], storage.query.call_args.kwargs["params"]
+    assert "o.id < %s" in all_query.as_string(None)
+    assert "ORDER BY o.id desc" in all_query.as_string(None)
+    assert all_params == ["rec-10", 1, 0]
