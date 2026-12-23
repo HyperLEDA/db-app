@@ -54,6 +54,7 @@ def dataapi_server(pg_storage: PostgresTestStorage) -> Generator[DataAPIServer]:
         ],
         stdout=stdout_file,
         stderr=stderr_file,
+        start_new_session=True,
     )
     try:
         try:
@@ -69,8 +70,7 @@ STDERR: {stderr_path}""") from e
             stderr_file=stderr_file,
         )
     finally:
-        process.kill()
-        process.wait()
+        lib.stop_process(process)
         stdout_file.close()
         stderr_file.close()
 

@@ -49,13 +49,13 @@ def adminapi_auth_server(pg_storage: PostgresTestStorage) -> Generator[AdminAPIA
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
     try:
         lib.wait_for_server(f"http://127.0.0.1:{server_port}/ping", process=process)
         yield AdminAPIAuthServer(server_port=server_port, process=process, pg_storage=pg_storage)
     finally:
-        process.kill()
-        process.wait()
+        lib.stop_process(process)
 
 
 def _base(server: AdminAPIAuthServer) -> str:
