@@ -182,8 +182,6 @@ def resolve_inputs(
         else {}
     )
     claimed = {pgc for pgc in record_pgc_by_id.values() if pgc is not None}
-    # Union name hits across all designations for a record. SQL returns one row per designation;
-    # group_inputs keeps a single display name, so same-name PGCs are aggregated here instead.
     same_name_pgcs_by_record: dict[str, set[int]] = defaultdict(set)
     for row in inputs:
         for pgc in row["same_name_pgcs"] or []:

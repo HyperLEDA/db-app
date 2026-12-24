@@ -18,6 +18,7 @@ def _run_crossmatch(
     table_name: str,
     *,
     radius_arcsec: float,
+    batch_size: int = 10,
 ) -> list[list[dict[str, object]]]:
     tables: list[list[dict[str, object]]] = []
 
@@ -30,7 +31,7 @@ def _run_crossmatch(
     monkeypatch.setattr("prefect.artifacts.create_table_artifact", create_table)
     task = CrossmatchTask(
         structlog.get_logger(),
-        {"table_name": table_name, "radius_arcsec": radius_arcsec, "batch_size": 10},
+        {"table_name": table_name, "radius_arcsec": radius_arcsec, "batch_size": batch_size},
     )
     task.prepare(tasks.Config(storage=pg_storage.config))
     try:
@@ -81,16 +82,17 @@ def test_crossmatch_unions_all_designations(pg_storage: PostgresTestStorage, mon
     table_name = "xmatch_multi_design"
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
     storage.exec(
-        "INSERT INTO designation.data (record_id, design) VALUES (%s, %s), (%s, %s)",
-        params=["far", "FASHI 1", "far", "NGC 1"],
+        "INSERT INTO designation.data (record_id, design) VALUES (%s, %s), (%s, %s), (%s, %s)",
+        params=["far", "A_UNMATCHED", "far", "NGC 1", "far", "Z_UNMATCHED"],
     )
-    _run_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=15.0)
+    tables = _run_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=15.0, batch_size=1)
     stored = {
         row["record_id"]: row
         for row in storage.query(
             "SELECT record_id, triage_status::text AS triage, metadata FROM layer0.crossmatch ORDER BY record_id"
         )
     }
+    assert sum(row["count"] for row in tables[-1] if isinstance(row["count"], int)) == 2
     assert stored["far"]["triage"] == "pending"
     assert stored["far"]["metadata"] == {
         "candidates": [
