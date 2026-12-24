@@ -20,6 +20,7 @@ def _run_select_crossmatch(
     radius_arcsec: float = 30.0,
     use_coordinates: bool = True,
     use_names: bool = False,
+    batch_size: int = 10,
 ) -> list[list[dict[str, object]]]:
     tables: list[list[dict[str, object]]] = []
 
@@ -37,7 +38,7 @@ def _run_select_crossmatch(
             "use_coordinates": use_coordinates,
             "use_names": use_names,
             "radius_arcsec": radius_arcsec,
-            "batch_size": 10,
+            "batch_size": batch_size,
         },
     )
     task.prepare(tasks.Config(storage=pg_storage.config))
@@ -112,3 +113,36 @@ def test_select_crossmatch_names_channel(pg_storage: PostgresTestStorage, monkey
         for row in storage.query("SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id")
     }
     assert stored == {"far": 100, "near": None}
+
+
+def test_select_crossmatch_unions_all_designations_across_batches(
+    pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = pg_storage.storage
+    table_name = "xmatch_v2_multi_names"
+    layer_seed.seed_crossmatch_preview_table(storage, table_name)
+    storage.exec(
+        "INSERT INTO designation.data (record_id, design) VALUES (%s, %s), (%s, %s), (%s, %s)",
+        params=["far", "A_UNMATCHED", "far", "NGC 1", "far", "Z_UNMATCHED"],
+    )
+    tables = _run_select_crossmatch(
+        pg_storage,
+        monkeypatch,
+        table_name,
+        use_coordinates=True,
+        use_names=True,
+        radius_arcsec=30.0,
+        batch_size=1,
+    )
+    stored = storage.query(
+        "SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id, pgc NULLS FIRST"
+    )
+    assert len(tables) == 2
+    assert tables[-1] == [
+        {"bucket": "with_candidates", "count": 2, "percent": 100.0},
+        {"bucket": "without_candidates", "count": 0, "percent": 0.0},
+    ]
+    assert stored == [
+        {"record_id": "far", "pgc": 100},
+        {"record_id": "near", "pgc": 100},
+    ]

@@ -108,40 +108,54 @@ def _v1_neighbor_sql(*, include_redshift: bool, bulk: bool) -> str:
     )
 
 
-_INPUT = """
-    WITH rec AS (
-        {records}
-    ),
-    named AS (
-        SELECT d.record_id, d.design FROM rec JOIN designation.data d ON d.record_id = rec.id
-    ),
+_NAMED = sql.SQL("named AS (SELECT d.record_id, d.design FROM rec JOIN designation.data d ON d.record_id = rec.id)")
+_FIRST_NAME = sql.SQL("first_name AS (SELECT record_id, min(design) AS design FROM named GROUP BY record_id)")
+# Plain array_agg without DISTINCT avoids a sort; callers deduplicate PGCs in Python.
+_SAME_NAME = sql.SQL(
+    """
     same_name AS (
-        SELECT x.design, array_agg(x.pgc) AS pgcs
-        FROM (
+        SELECT n.record_id, array_agg(x.pgc) AS pgcs
+        FROM named n
+        JOIN (
             SELECT d.design, r.pgc
             FROM designation.data d JOIN layer0.records r ON r.id = d.record_id
             WHERE r.pgc IS NOT NULL AND d.design IN (SELECT design FROM named)
             UNION ALL
             SELECT l2.name, l2.pgc FROM layer2.objects l2 WHERE l2.name IN (SELECT design FROM named)
-        ) x
-        GROUP BY x.design
-    ),
+        ) x ON x.design = n.design
+        GROUP BY n.record_id
+    )
+    """
+)
+_POINTS = sql.SQL(
+    """
     points AS MATERIALIZED (
         SELECT row_number() OVER ()::int AS n, rec.id, nc.ra, nc.dec
         FROM rec JOIN icrs.data nc ON nc.record_id = rec.id
+    )
+    """
+)
+
+_INPUT = """
+    WITH rec AS (
+        {records}
     ),
+    {named},
+    {first_name},
+    {same_name},
+    {points},
     {neighbors}
     SELECT
-        rec.id, rec.claimed_pgc, points.ra, points.dec, named.design, {cz} AS cz, {type_name} AS type_name,
+        rec.id, rec.claimed_pgc, points.ra, points.dec, first_name.design, {cz} AS cz, {type_name} AS type_name,
         same_name.pgcs AS same_name_pgcs,
         nb.pgcs AS neighbor_pgcs, nb.ras AS neighbor_ras, nb.decs AS neighbor_decs,
         nb.designs AS neighbor_designs, nb.types AS neighbor_types, nb.czs AS neighbor_czs
     FROM rec
     LEFT JOIN points ON points.id = rec.id
-    LEFT JOIN named ON named.record_id = rec.id
+    LEFT JOIN first_name ON first_name.record_id = rec.id
     {cz_join}
     {type_join}
-    LEFT JOIN same_name ON same_name.design = named.design
+    LEFT JOIN same_name ON same_name.record_id = rec.id
     LEFT JOIN neighbors nb ON nb.n = points.n
 """
 
@@ -182,6 +196,10 @@ def crossmatch_input(
 ) -> sql.Composed:
     return sql.SQL(_INPUT).format(
         records=records,
+        named=_NAMED,
+        first_name=_FIRST_NAME,
+        same_name=_SAME_NAME,
+        points=_POINTS,
         neighbors=sql.SQL(_v1_neighbor_sql(include_redshift=include_redshift, bulk=bulk)),
         cz=sql.SQL("z.cz" if include_redshift else "NULL::double precision"),
         cz_join=sql.SQL("LEFT JOIN cz.data z ON z.record_id = rec.id" if include_redshift else ""),
@@ -190,38 +208,13 @@ def crossmatch_input(
     )
 
 
-_NAMED = sql.SQL("named AS (SELECT d.record_id, d.design FROM rec JOIN designation.data d ON d.record_id = rec.id)")
-_SAME_NAME = sql.SQL(
-    """
-    same_name AS (
-        SELECT x.design, array_agg(x.pgc) AS pgcs
-        FROM (
-            SELECT d.design, r.pgc
-            FROM designation.data d JOIN layer0.records r ON r.id = d.record_id
-            WHERE r.pgc IS NOT NULL AND d.design IN (SELECT design FROM named)
-            UNION ALL
-            SELECT l2.name, l2.pgc FROM layer2.objects l2 WHERE l2.name IN (SELECT design FROM named)
-        ) x
-        GROUP BY x.design
-    )
-    """
-)
-_POINTS = sql.SQL(
-    """
-    points AS MATERIALIZED (
-        SELECT row_number() OVER ()::int AS n, rec.id, nc.ra, nc.dec
-        FROM rec JOIN icrs.data nc ON nc.record_id = rec.id
-    )
-    """
-)
-
-
 def select_crossmatch_input(
     records: sql.Composable, *, use_coordinates: bool, use_names: bool, bulk: bool
 ) -> sql.Composed:
     ctes: list[sql.Composable] = [
         sql.SQL("rec AS ({records})").format(records=records),
         _NAMED,
+        _FIRST_NAME,
     ]
     if use_names:
         ctes.append(_SAME_NAME)
@@ -234,15 +227,15 @@ def select_crossmatch_input(
         sql.SQL("rec.claimed_pgc"),
         sql.SQL("points.ra"),
         sql.SQL("points.dec"),
-        sql.SQL("named.design"),
+        sql.SQL("first_name.design"),
     ]
     joins: list[sql.Composable] = [
         sql.SQL("LEFT JOIN points ON points.id = rec.id"),
-        sql.SQL("LEFT JOIN named ON named.record_id = rec.id"),
+        sql.SQL("LEFT JOIN first_name ON first_name.record_id = rec.id"),
     ]
     if use_names:
         selects.append(sql.SQL("same_name.pgcs AS same_name_pgcs"))
-        joins.append(sql.SQL("LEFT JOIN same_name ON same_name.design = named.design"))
+        joins.append(sql.SQL("LEFT JOIN same_name ON same_name.record_id = rec.id"))
     if use_coordinates:
         selects.extend(
             [
