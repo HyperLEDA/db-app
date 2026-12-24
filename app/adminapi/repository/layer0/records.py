@@ -29,20 +29,26 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         if len(record_ids) == 0:
             raise RuntimeError("no records to upsert")
 
-        with rawdata_table(self._storage, table_name=table_name) as table_ids:
-            table_id = table_ids[0]
-            with self._storage.get_connection().cursor() as cur:
-                cur.execute("CREATE TEMP TABLE records_staging (id text, table_id int) ON COMMIT DROP")
-                with cur.copy("COPY records_staging (id, table_id) FROM STDIN") as copy:
-                    for record_id in record_ids:
-                        copy.write_row((record_id, table_id))
-                cur.execute(
-                    """
-                    INSERT INTO layer0.records (id, table_id)
-                    SELECT id, table_id FROM records_staging
-                    ON CONFLICT (id) DO UPDATE SET table_id = EXCLUDED.table_id
-                    """
-                )
+        table_id = require_table_id(self._storage, table_name)
+        with self._storage.get_connection().cursor() as cur:
+            cur.execute("CREATE TEMP TABLE records_staging (id text, table_id int) ON COMMIT DROP")
+            type_rows = self._storage.query(
+                "SELECT a.attname, a.atttypid FROM pg_attribute a "
+                "WHERE a.attrelid = 'records_staging'::regclass AND a.attnum > 0 AND NOT a.attisdropped"
+            )
+            column_types = {row["attname"]: row["atttypid"] for row in type_rows}
+            with cur.copy("COPY records_staging (id, table_id) FROM STDIN (FORMAT BINARY)") as copy:
+                copy.set_types([column_types["id"], column_types["table_id"]])
+                for record_id in record_ids:
+                    copy.write_row((record_id, table_id))
+            cur.execute(
+                """
+                INSERT INTO layer0.records (id, table_id)
+                SELECT id, table_id FROM records_staging
+                ORDER BY id
+                ON CONFLICT (id) DO NOTHING
+                """
+            )
 
     def set_crossmatch_results(self, rows: list[tuple[str, enums.RecordTriageStatus, list[int]]]) -> None:
         if not rows:
