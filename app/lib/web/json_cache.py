@@ -1,15 +1,15 @@
 from typing import Any
 
+import orjson
 from starlette.requests import Request
 
 PARSED_JSON_STATE_ATTR = "parsed_json"
-_original_request_json = Request.json
 
 
 async def _cached_request_json(request: Request) -> Any:
     if hasattr(request.state, PARSED_JSON_STATE_ATTR):
         return getattr(request.state, PARSED_JSON_STATE_ATTR)
-    parsed = await _original_request_json(request)
+    parsed = orjson.loads(await request.body())
     setattr(request.state, PARSED_JSON_STATE_ATTR, parsed)
     return parsed
 

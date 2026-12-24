@@ -3,11 +3,11 @@ import http
 import json
 from unittest import mock
 
+import orjson
 import pydantic
 import pytest
 import structlog
 from fastapi import testclient
-from starlette import requests as starlette_requests
 
 from app.lib.audit.interface import ActionRecorder
 from app.lib.web.server.config import ServerConfig
@@ -68,15 +68,15 @@ def client(recorder: RecordingActionRecorder) -> testclient.TestClient:
     return testclient.TestClient(srv.app)
 
 
-def _count_json_loads() -> mock.Mock:
-    return mock.Mock(side_effect=starlette_requests.json.loads)
+def _count_orjson_loads() -> mock.Mock:
+    return mock.Mock(side_effect=orjson.loads)
 
 
 def test_audited_request_parses_json_once(client: testclient.TestClient, recorder: RecordingActionRecorder) -> None:
-    counter = _count_json_loads()
+    counter = _count_orjson_loads()
     payload = {"action_description": "echo once", "value": "hello"}
 
-    with mock.patch.object(starlette_requests.json, "loads", counter):
+    with mock.patch("app.lib.web.json_cache.orjson.loads", counter):
         response = client.post("/api/echo", json=payload, headers={"Remote-User": "alice"})
         parse_count = counter.call_count
 
@@ -89,10 +89,10 @@ def test_audited_request_parses_json_once(client: testclient.TestClient, recorde
 
 
 def test_gzip_audited_request_parses_json_once(client: testclient.TestClient) -> None:
-    counter = _count_json_loads()
+    counter = _count_orjson_loads()
     payload = {"action_description": "gzip echo", "value": "hello"}
 
-    with mock.patch.object(starlette_requests.json, "loads", counter):
+    with mock.patch("app.lib.web.json_cache.orjson.loads", counter):
         response = client.post(
             "/api/echo",
             content=gzip.compress(json.dumps(payload).encode()),
