@@ -31,11 +31,11 @@ def run_span(run_id: str | None, method: str):
         yield
 
 
-def _parsed_body(body: bytes) -> dict[str, object] | None:
-    if not body:
+async def _parsed_body(request: fastapi.Request) -> dict[str, object] | None:
+    if not await request.body():
         return None
     try:
-        parsed = json.loads(body)
+        parsed = await request.json()
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
@@ -79,7 +79,7 @@ class ActionMiddleware(middlewares.BaseHTTPMiddleware):
         auth_ctx = identity_from_request(request)
         username = auth_ctx.login if auth_ctx is not None else None
 
-        parsed_body = _parsed_body(await request.body())
+        parsed_body = await _parsed_body(request)
         action_description = _action_description_from_body(parsed_body)
         truncated_request = _truncated_request_from_body(parsed_body)
         resolved_run_id = (
