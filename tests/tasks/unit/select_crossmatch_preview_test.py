@@ -1,10 +1,11 @@
 from unittest import mock
 
 import pytest
+import structlog
 
-from app.adminapi.domain.crossmatch import CrossmatchManager
 from app.lib.web.errors import NotFoundError, RuleValidationError
 from app.specs import adminapi
+from app.tasks.select_crossmatch.task import SelectCrossmatchTask
 
 
 def _row(
@@ -40,7 +41,7 @@ def test_preview_select_crossmatch_candidate_stats() -> None:
         _row("hit", 11.0, 21.0, pgcs=[200, 201]),
     ]
     repo.layer2_pgcs.return_value = set()
-    response = CrossmatchManager(repo).preview_v2(
+    response = SelectCrossmatchTask(structlog.get_logger(), repo=repo).preview(
         adminapi.PreviewSelectCrossmatchRequest(table_name="raw", use_coordinates=True, radius_arcsec=30)
     )
     assert (response.total_count, response.eligible_count, response.sample_count) == (8, 8, 3)
@@ -60,7 +61,7 @@ def test_preview_select_crossmatch_missing_table() -> None:
     repo = mock.Mock()
     repo.sample_crossmatch_records.side_effect = RuntimeError("table 'missing' is not in layer0.tables")
     with pytest.raises(NotFoundError):
-        CrossmatchManager(repo).preview_v2(
+        SelectCrossmatchTask(structlog.get_logger(), repo=repo).preview(
             adminapi.PreviewSelectCrossmatchRequest(table_name="missing", use_names=True)
         )
 
@@ -69,6 +70,6 @@ def test_preview_select_crossmatch_bad_pgc_column() -> None:
     repo = mock.Mock()
     repo.get_table_metadata.return_value = mock.Mock(columns={"ra": object()})
     with pytest.raises(RuleValidationError):
-        CrossmatchManager(repo).preview_v2(
+        SelectCrossmatchTask(structlog.get_logger(), repo=repo).preview(
             adminapi.PreviewSelectCrossmatchRequest(table_name="raw", pgc_column="missing_pgc")
         )

@@ -1,3 +1,1 @@
-from app.tasks.submit_crossmatch.task import SubmitCrossmatchTask
-
-__all__ = ["SubmitCrossmatchTask"]
+__all__: list[str] = []

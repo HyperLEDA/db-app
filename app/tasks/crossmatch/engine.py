@@ -5,17 +5,17 @@ from typing import Any
 
 import structlog
 
-from app.lib.crossmatch.matching import (
+from app.lib.crossmatch.resolver import Resolver
+from app.lib.storage import sql_row_filter
+from app.specs import adminapi as spec
+from app.tasks import repository
+from app.tasks.crossmatch.matching import (
     DistributionKey,
     distribution_key,
     distribution_rows,
     resolve_inputs,
     results_to_rows,
 )
-from app.lib.crossmatch.resolver import Resolver
-from app.lib.storage import sql_row_filter
-from app.specs import adminapi as spec
-from app.tasks import repository
 
 ProgressCallback = Callable[[float, str], None]
 DistributionCallback = Callable[[list[dict[str, Any]], str], None]

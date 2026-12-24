@@ -46,6 +46,11 @@ fieldapi = [
 tasks = [
     "prefect>=3.9.0,<3.10.0",
     "prefect-docker>=0.3.1",
+    "fastapi>=0.141,<0.166",
+    "starlette>=1.6,<1.11",
+    "uvicorn>=0.52.2,<0.56.0",
+    "slowapi~=0.1.9",
+    "opentelemetry-instrumentation-fastapi~=0.67b0",
 ]
 
 [project.scripts]
@@ -54,6 +59,7 @@ adminapi = "app.adminapi.cli:main"
 dataapi = "app.dataapi.cli:main"
 fieldapi = "app.fieldapi.cli:main"
 tasks = "app.tasks.cli:main"
+tasks-preview = "app.tasks.preview_api.http_main:main"
 migrate = "app.lib.storage.postgres.migrations:main"
 
 [[tool.uv.dependency-metadata]]
