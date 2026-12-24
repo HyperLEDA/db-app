@@ -17,6 +17,7 @@ from slowapi.util import get_remote_address
 
 from app.lib import audit
 from app.lib.web import errors, middlewares
+from app.lib.web.json_cache import install_request_json_cache
 from app.lib.web.server import config
 
 
@@ -104,6 +105,7 @@ class WebServer:
         auth_enabled: bool = True,
         action_recorder: audit.ActionRecorder | None = None,
     ) -> None:
+        install_request_json_cache()
         app = fastapi.FastAPI(
             docs_url=f"{cfg.path_prefix}/docs",
             openapi_url=f"{cfg.path_prefix}/openapi.json",
