@@ -151,8 +151,8 @@ def _raw_join(table_name: str, *, inner: bool) -> sql.Composed:
     )
 
 
-# crossmatch_candidates and crossmatch_choices only carry partial indexes on (pgc IS NOT NULL) and (pgc IS NULL),
-# so small-table / ID lookups split across both branches to hit those partial indexes instead of seq scanning.
+# Partial unique indexes on (record_id, pgc) WHERE pgc IS NOT NULL and (record_id) WHERE pgc IS NULL
+# make the lateral UNION ALL and the two NOT EXISTS probes index lookups on sequential bigint record_ids.
 _LATERAL_CANDIDATES = sql.SQL(
     """
     CROSS JOIN LATERAL (
@@ -170,37 +170,19 @@ def table_pairs_query(
     table_name: str,
     row_filter: sql.Composable | None,
     rules: Sequence[base.SubmitRule],
-    *,
-    bulk: bool,
 ) -> sql.Composed:
     deps = union_deps(rules)
     selects, rule_joins, grouped = _selects_and_joins(rules)
 
-    from_parts: list[sql.Composable] = [sql.SQL("FROM layer0.records r")]
+    from_parts: list[sql.Composable] = [sql.SQL("FROM layer0.records r"), _LATERAL_CANDIDATES]
     predicates: list[sql.Composable] = [
         sql.SQL("r.table_id = %s"),
         sql.SQL("r.pgc IS NULL"),
+        sql.SQL(
+            "NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NOT NULL)"
+        ),
+        sql.SQL("NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NULL)"),
     ]
-
-    if bulk:
-        from_parts.append(sql.SQL("JOIN layer0.crossmatch_candidates c ON c.record_id = r.id"))
-        predicates.append(sql.SQL("NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)"))
-    else:
-        from_parts.append(_LATERAL_CANDIDATES)
-        predicates.extend(
-            [
-                sql.SQL(
-                    "NOT EXISTS ("
-                    "SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NOT NULL"
-                    ")"
-                ),
-                sql.SQL(
-                    "NOT EXISTS ("
-                    "SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NULL"
-                    ")"
-                ),
-            ]
-        )
 
     if row_filter is not None:
         from_parts.append(_raw_join(table_name, inner=True))

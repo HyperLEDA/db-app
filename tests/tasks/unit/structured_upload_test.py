@@ -57,10 +57,8 @@ class _Repo:
         columns: list[str],
         ids: list[int],
         data: list[list[Any]],
-        *,
-        skip_foreign_keys: bool = False,
     ) -> None:
-        self.saved.append((catalog, columns, ids, data, skip_foreign_keys))
+        self.saved.append((catalog, columns, ids, data))
 
     def touch_table(self, table_name: str) -> None:
         self.touched.append(table_name)
@@ -160,9 +158,9 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         {"table_name": "raw_design", "design": 'col("design")', "batch_size": 10},
         monkeypatch,
     )
-    catalog, columns, ids, data, skip_foreign_keys = text_repo.saved[0]
+    catalog, columns, ids, data = text_repo.saved[0]
     assert (catalog, columns, ids) == (layer1.Catalog.DESIGNATION, ["design"], [1, 3])
-    assert data == [["NGC 1"], ["IC 10"]] and skip_foreign_keys is False
+    assert data == [["NGC 1"], ["IC 10"]]
     assert text_repo.touched == ["raw_design"] and text_repo.vacuumed == ["designation.data"]
     assert progress == [0, 99, 100]
 
@@ -188,19 +186,10 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch,
     )
     assert num_repo.touched == ["raw_icrs"] and num_repo.vacuumed == ["icrs.data"]
-    catalog, columns, ids, data, skip_foreign_keys = num_repo.saved[0]
+    catalog, columns, ids, data = num_repo.saved[0]
     assert (catalog, columns, ids) == (layer1.Catalog.ICRS, ["ra"], [1])
-    assert skip_foreign_keys is False
     assert data[0][0] == pytest.approx(1) and progress == [0, 99, 100]
 
-    large_repo = _Repo(num_repo.tables, num_repo.rows, 100_001)
-    _run(
-        layer1.Catalog.ICRS,
-        large_repo,
-        {"table_name": "raw_icrs", "ra": 'col("ra")', "batch_size": 10},
-        monkeypatch,
-    )
-    assert large_repo.saved[0][-1] is True
     text_repo.paged = False
     task = structured_upload.StructuredCatalogUploadTask(
         structlog.get_logger(),

@@ -5,10 +5,8 @@ from typing import Any, Literal
 from psycopg import sql
 
 from app.lib.crossmatch.submit import (
-    PREWARM_THRESHOLD,
     SUBMIT_PLAN_BATCH,
     AssignRecordPgcsPreconditionError,
-    _prewarm,
     drop_submit_plan,
 )
 from app.lib.storage import postgres, rawdata, sql_row_filter
@@ -52,13 +50,12 @@ def eligible_records_query(table_id: int, selection: SubmitManualSelection) -> s
         """
         SELECT
             r.id AS record_id,
-            r.ctid AS rid,
             (array_agg(ch.pgc))[1] AS pgc
         FROM layer0.records r
         {raw_join}
         JOIN layer0.crossmatch_choices ch ON ch.record_id = r.id
         WHERE {predicates}
-        GROUP BY r.id, r.ctid
+        GROUP BY r.id
         HAVING COUNT(*) = 1
         """
     ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
@@ -67,7 +64,7 @@ def eligible_records_query(table_id: int, selection: SubmitManualSelection) -> s
 def sample_eligible_records(
     storage: postgres.PgStorage, table_id: int, selection: SubmitManualSelection, limit: int
 ) -> list[SubmitManualDecision]:
-    query = sql.SQL("{base} ORDER BY rid LIMIT %s").format(base=eligible_records_query(table_id, selection))
+    query = sql.SQL("{base} ORDER BY record_id LIMIT %s").format(base=eligible_records_query(table_id, selection))
     rows = storage.query(query, params=[limit], read_only=True)
     return [_decision(row) for row in rows]
 
@@ -109,7 +106,6 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
         """
         CREATE TEMP TABLE submit_plan (
             n bigint PRIMARY KEY,
-            rid tid NOT NULL,
             record_id bigint NOT NULL,
             pgc int NULL
         )
@@ -119,9 +115,10 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
     storage.exec(
         sql.SQL(
             """
-            INSERT INTO submit_plan (n, rid, record_id, pgc)
-            SELECT row_number() OVER (ORDER BY e.rid), e.rid, e.record_id, e.pgc
+            INSERT INTO submit_plan (n, record_id, pgc)
+            SELECT row_number() OVER (ORDER BY e.record_id), e.record_id, e.pgc
             FROM ({base}) e
+            ORDER BY e.record_id
             """
         ).format(base=eligible_records_query(table_id, selection))
     )
@@ -139,15 +136,11 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
             count=int(count_row["cnt"]),
         )
     storage.exec("ANALYZE submit_plan")
-    total = int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
-    if total >= PREWARM_THRESHOLD:
-        _prewarm(storage)
-    return total
+    return int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
 
 
 def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int]:
     storage.exec("SET LOCAL synchronous_commit = off")
-    storage.exec("SET LOCAL session_replication_role = replica")
     row = storage.query_one(SUBMIT_PLAN_BATCH, params=[start, stop])
     new, existing = int(row["new"]), int(row["existing"])
     if new + existing:

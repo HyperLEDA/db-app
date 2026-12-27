@@ -193,14 +193,12 @@ def create_plan_query(selection: SubmitSelection) -> sql.Composed:
     # instead of once per predicate.
     return sql.SQL(
         """
-        CREATE TEMP TABLE submit_plan AS
         SELECT
-            row_number() OVER (ORDER BY meta.rid) AS n,
-            meta.rid,
+            row_number() OVER (ORDER BY meta.record_id) AS n,
             meta.record_id,
             CASE WHEN {is_new} THEN NULL ELSE {pgc} END AS pgc
         FROM (
-            SELECT r.ctid AS rid, r.id AS record_id, c.metadata::jsonb AS j
+            SELECT r.id AS record_id, c.metadata::jsonb AS j
             FROM layer0.records r
             JOIN layer0.crossmatch c ON c.record_id = r.id
             {raw_join}
@@ -208,7 +206,7 @@ def create_plan_query(selection: SubmitSelection) -> sql.Composed:
             OFFSET 0
         ) meta
         WHERE {meta_predicate}
-        ORDER BY meta.rid
+        ORDER BY meta.record_id
         """
     ).format(
         is_new=IS_NEW,
@@ -223,12 +221,13 @@ SUBMIT_PLAN_BATCH = sql.SQL(
     """
     WITH batch AS (
         SELECT
-            r.ctid AS rid,
+            r.id AS record_id,
             p.pgc IS NULL AS is_new,
             COALESCE(p.pgc, nextval(pg_get_serial_sequence('common.pgc', 'id'))::int) AS pgc
         FROM submit_plan p
-        JOIN layer0.records r ON r.ctid = p.rid
-        WHERE p.n > %s AND p.n <= %s AND r.id = p.record_id AND r.pgc IS NULL
+        JOIN layer0.records r ON r.id = p.record_id
+        WHERE p.n > %s AND p.n <= %s AND r.pgc IS NULL
+        ORDER BY p.n
         FOR UPDATE OF r
     ),
     minted AS (
@@ -238,7 +237,7 @@ SUBMIT_PLAN_BATCH = sql.SQL(
         UPDATE layer0.records r
         SET pgc = b.pgc
         FROM batch b
-        WHERE r.ctid = b.rid
+        WHERE r.id = b.record_id
         RETURNING r.pgc, b.is_new
     ),
     changes AS (
@@ -436,7 +435,6 @@ def assign_record_pgcs(storage: postgres.PgStorage, record_ids: Sequence[int]) -
             count=int(count_row["cnt"]),
         )
 
-    storage.exec("SET LOCAL session_replication_role = replica")
     storage.exec(
         """
         UPDATE layer0.records r
@@ -473,8 +471,20 @@ def preview_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: SubmitSelection) -> int:
     storage.exec("DROP TABLE IF EXISTS submit_plan")
+    storage.exec(
+        """
+        CREATE TEMP TABLE submit_plan (
+            n bigint PRIMARY KEY,
+            record_id bigint NOT NULL,
+            pgc int NULL
+        )
+        """
+    )
     storage.exec("SET LOCAL work_mem = '256MB'")
-    storage.exec(create_plan_query(selection), params=[table_id])
+    storage.exec(
+        sql.SQL("INSERT INTO submit_plan (n, record_id, pgc) {query}").format(query=create_plan_query(selection)),
+        params=[table_id],
+    )
     missing_from = sql.SQL(
         """
         FROM submit_plan p
@@ -488,39 +498,12 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
             sample=[int(row["record_id"]) for row in missing[:100]],
             count=int(count_row["cnt"]),
         )
-    storage.exec("CREATE UNIQUE INDEX ON submit_plan (n)")
     storage.exec("ANALYZE submit_plan")
-    total = int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
-    if total >= PREWARM_THRESHOLD:
-        _prewarm(storage)
-    return total
-
-
-PREWARM_THRESHOLD = 50_000
-
-# Every updated record inserts into these indexes at a random leaf page. Reading them sequentially up front is far
-# cheaper on spinning disks than one random read per record.
-_PREWARM_INDEXES = (
-    "layer0.objects_pkey",
-    "layer0.layer0_records_id_pgc_not_null",
-    "layer0.layer0_records_pgc_idx",
-)
-
-
-def _prewarm(storage: postgres.PgStorage) -> None:
-    for index in _PREWARM_INDEXES:
-        storage.query("SELECT pg_prewarm(%s::regclass)", params=[index])
-    storage.query(
-        """
-        SELECT pg_prewarm('layer0.records'::regclass, 'buffer', 'main', MIN(b), MAX(b))
-        FROM (SELECT (rid::text::point)[0]::bigint AS b FROM submit_plan) blocks
-        """
-    )
+    return int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
 
 
 def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int]:
     storage.exec("SET LOCAL synchronous_commit = off")
-    storage.exec("SET LOCAL session_replication_role = replica")
     row = storage.query_one(SUBMIT_PLAN_BATCH, params=[start, stop])
     new, existing = int(row["new"]), int(row["existing"])
     if new + existing:

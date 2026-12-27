@@ -36,7 +36,7 @@ def run(
 
     try:
         if total_records > 0:
-            with repo.submit_crossmatch_v2_source(table_id, selection, total_records) as source:
+            with repo.submit_crossmatch_v2_source(table_id, selection) as source:
                 while fetched := source.fetch(params.batch_size):
                     batch_started = time.perf_counter()
                     record_ids, pair_batch = fetched

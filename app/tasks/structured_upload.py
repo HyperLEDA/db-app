@@ -12,7 +12,6 @@ from app.specs import adminapi as spec
 from app.tasks import artifacts, layer2_common, repository
 
 _RESERVED_PARAMETERS = frozenset({"table_name", "batch_size", "row_filter"})
-_SKIP_FOREIGN_KEYS_MIN_ROWS = 100_000
 
 
 def build_catalog_schema(repo: repository.Repository, catalog: layer1.Catalog) -> spec.CatalogSchema:
@@ -101,7 +100,6 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
             return
         processed = 0
         rows_written_total = 0
-        skip_foreign_keys = total > _SKIP_FOREIGN_KEYS_MIN_ROWS
         fetch_columns = [name for name in sorted(needed) if not layer0.is_internal_column(name)]
         run_started = time.perf_counter()
 
@@ -126,7 +124,6 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
                     output_columns,
                     ids,
                     data,
-                    skip_foreign_keys=skip_foreign_keys,
                 )
                 rows_written = rows_kept
                 rows_written_total += rows_written
