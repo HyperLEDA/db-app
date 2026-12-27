@@ -355,3 +355,40 @@ def test_custom_search_channel_composes_with_builtin_channels(pg_storage: Postgr
     preview = crossmatch_selection.preview_selection(storage, table_id, table_name, [1, 2], channels, row_limit=10)
     by_id = {row.record_id: [c.pgc for c in row.candidates] for row in preview.rows}
     assert by_id == {1: [100], 2: [999]}
+
+
+def test_sparse_table_range_scope_and_parallel_hash_disabled(
+    pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = pg_storage.storage
+    bib_id = layer_seed.create_bibliography(storage, "bib-sparse", 2020, ["test"], "test")
+    table_name = "xmatch_sparse_range"
+    layer_seed.create_table(storage, table_name, bib_id)
+    layer_seed.register_records(storage, table_name, [1, 1000])
+    layer_seed.register_pgcs(storage, [100])
+    layer_seed.save_structured_data(
+        storage,
+        "icrs.data",
+        ["ra", "e_ra", "dec", "e_dec"],
+        [1, 1000],
+        [[10.0, 0.1, 20.0, 0.1], [180.0, 0.1, 0.0, 0.1]],
+    )
+    storage.exec("INSERT INTO layer2.objects (pgc, name, ra, dec) VALUES (100, 'NGC 1', 10.0, 20.0)")
+    storage.exec("INSERT INTO designation.data (record_id, design) VALUES (1000, 'NGC 1')")
+
+    monkeypatch.setattr(crossmatch_selection, "COORDINATES_ZONES_THRESHOLD", 0)
+    monkeypatch.setattr(crossmatch_selection, "NAMES_HASH_THRESHOLD", 0)
+    monkeypatch.setattr(crossmatch_selection, "ID_SCOPE_THRESHOLD", 0)
+
+    _run_select_crossmatch(
+        pg_storage,
+        monkeypatch,
+        table_name,
+        use_coordinates=True,
+        use_names=True,
+        radius_arcsec=30.0,
+    )
+    stored = storage.query(
+        "SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id, pgc NULLS FIRST"
+    )
+    assert stored == [{"record_id": 1, "pgc": 100}, {"record_id": 1000, "pgc": 100}]

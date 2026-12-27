@@ -49,6 +49,11 @@ class SelectionScope:
     min_id: int
     max_id: int
 
+    def is_dense_range(self) -> bool:
+        if self.total_records <= 0:
+            return False
+        return self.total_records * 2 >= (self.max_id - self.min_id + 1)
+
     def base_params(self) -> dict[str, object]:
         if self.record_ids is not None:
             return {"scope_ids": self.record_ids.tolist()}
@@ -138,13 +143,23 @@ def _points_source_sql(scope: SelectionScope) -> sql.Composed:
             WHERE nc.ra IS NOT NULL AND nc.dec IS NOT NULL AND nc.dec BETWEEN -90.0 AND 90.0
             """
         )
+    if scope.is_dense_range():
+        # Dense sequential ranges scan icrs.data directly (preserving exact row-count estimates so the planner hashes
+        # layer2.objects instead of 80M+ probes); execute_channel filters hits against eligible_ids in memory.
+        return sql.SQL(
+            """
+            SELECT nc.record_id, nc.ra, nc.dec
+            FROM icrs.data nc
+            WHERE nc.record_id BETWEEN %(min_id)s AND %(max_id)s
+              AND nc.ra IS NOT NULL AND nc.dec IS NOT NULL AND nc.dec BETWEEN -90.0 AND 90.0
+            """
+        )
     return sql.SQL(
         """
         SELECT r.id AS record_id, nc.ra, nc.dec
         FROM layer0.records r
         JOIN icrs.data nc ON nc.record_id = r.id
         WHERE r.table_id = %(table_id)s AND r.pgc IS NULL
-          AND nc.record_id BETWEEN %(min_id)s AND %(max_id)s
           AND nc.ra IS NOT NULL AND nc.dec IS NOT NULL AND nc.dec BETWEEN -90.0 AND 90.0
         """
     )
@@ -159,13 +174,20 @@ def _named_source_sql(scope: SelectionScope) -> sql.Composed:
             JOIN designation.data d ON d.record_id = sr.record_id
             """
         )
+    if scope.is_dense_range():
+        return sql.SQL(
+            """
+            SELECT d.record_id, d.design
+            FROM designation.data d
+            WHERE d.record_id BETWEEN %(min_id)s AND %(max_id)s
+            """
+        )
     return sql.SQL(
         """
         SELECT d.record_id, d.design
         FROM layer0.records r
         JOIN designation.data d ON d.record_id = r.id
         WHERE r.table_id = %(table_id)s AND r.pgc IS NULL
-          AND d.record_id BETWEEN %(min_id)s AND %(max_id)s
         """
     )
 
@@ -186,7 +208,11 @@ class CoordinatesChannel(SearchChannel):
         if scope.total_records <= ID_SCOPE_THRESHOLD:
             return ("SET LOCAL enable_mergejoin = off", "SET LOCAL work_mem = '64MB'")
         # Computed cell_key expressions get poor ndistinct estimates, so disable merge joins to force hash join.
-        return ("SET LOCAL enable_mergejoin = off", "SET LOCAL work_mem = '640MB'")
+        return (
+            "SET LOCAL enable_mergejoin = off",
+            "SET LOCAL max_parallel_workers_per_gather = 1",
+            "SET LOCAL work_mem = '256MB'",
+        )
 
     @override
     def build_query(self, scope: SelectionScope) -> tuple[sql.Composed, dict[str, object]]:
@@ -238,7 +264,6 @@ class CoordinatesChannel(SearchChannel):
                     FROM (SELECT (floor(p.dec / %(zone_height)s - 0.5)::int + dz.dz) - %(zmin)s + 1 AS zidx) z
                 ) pz
                 CROSS JOIN (VALUES (0), (1)) AS k(k)
-                WHERE k.k < pz.ncells
             ) pr
             JOIN (
                 SELECT
@@ -283,7 +308,11 @@ class NamesChannel(SearchChannel):
     def session_settings(self, scope: SelectionScope) -> Sequence[LiteralString]:
         if scope.total_records <= NAMES_HASH_THRESHOLD:
             return ()
-        return ("SET LOCAL enable_mergejoin = off", "SET LOCAL work_mem = '512MB'")
+        return (
+            "SET LOCAL enable_mergejoin = off",
+            "SET LOCAL max_parallel_workers_per_gather = 1",
+            "SET LOCAL work_mem = '256MB'",
+        )
 
     @override
     def build_query(self, scope: SelectionScope) -> tuple[sql.Composed, dict[str, object]]:
@@ -354,7 +383,7 @@ class ClaimedPgcChannel(SearchChannel):
     def session_settings(self, scope: SelectionScope) -> Sequence[LiteralString]:
         if scope.record_ids is not None:
             return ()
-        return ("SET LOCAL work_mem = '256MB'",)
+        return ("SET LOCAL max_parallel_workers_per_gather = 1", "SET LOCAL work_mem = '128MB'")
 
     @override
     def build_query(self, scope: SelectionScope) -> tuple[sql.Composed, dict[str, object]]:
@@ -379,12 +408,10 @@ class ClaimedPgcChannel(SearchChannel):
 
         query = sql.SQL(
             """
-            SELECT r.id AS record_id, l2.pgc
-            FROM layer0.records r
-            JOIN {raw} raw ON raw.{id_col} = r.id
+            SELECT raw.{id_col} AS record_id, l2.pgc
+            FROM {raw} raw
             JOIN layer2.objects l2 ON l2.pgc = raw.{pgc_col}::bigint
-            WHERE r.table_id = %(table_id)s AND r.pgc IS NULL
-              AND raw.{id_col} BETWEEN %(min_id)s AND %(max_id)s
+            WHERE raw.{id_col} BETWEEN %(min_id)s AND %(max_id)s
               AND raw.{pgc_col} IS NOT NULL
             """
         ).format(raw=raw_table, id_col=id_col, pgc_col=pgc_col)
@@ -458,6 +485,8 @@ def _enter_readonly_tx(
         if is_top_level:
             conn.execute("SET LOCAL TRANSACTION READ ONLY")
         conn.execute("SET LOCAL jit = off")
+        # Parallel Hash allocates in /dev/shm (capped at container shm_size) instead of spilling to disk; use heap Hash.
+        conn.execute("SET LOCAL enable_parallel_hash = off")
         # RA > 180 deg is valid ICRS but causes PostGIS geography casts on the small-scope path to emit notices.
         conn.execute("SET LOCAL client_min_messages = warning")
         for stmt in settings:
@@ -580,20 +609,22 @@ def write_selection_batch(
     with_candidates = int(has_hit.sum())
     without_candidates = int(len(null_rids))
 
-    storage.exec("SET LOCAL synchronous_commit = off")
-    # Unfiltered sequential batches are contiguous ranges, letting DELETE scan each partial index in one range pass.
-    if max_rid - min_rid + 1 == len(batch_ids):
-        storage.exec(_DELETE_RANGE_NON_NULL, params=[min_rid, max_rid])
-        storage.exec(_DELETE_RANGE_NULL, params=[min_rid, max_rid])
-    else:
-        id_list = batch_ids.tolist()
-        storage.exec(_DELETE_IDS_NON_NULL, params=[id_list])
-        storage.exec(_DELETE_IDS_NULL, params=[id_list])
+    # Execute directly on the cursor so PgStorage.exec debug logging does not serialize 50k-element ID arrays.
+    with storage.get_connection().cursor() as cur:
+        cur.execute("SET LOCAL synchronous_commit = off")
+        # Unfiltered sequential batches are contiguous ranges, letting DELETE scan each partial index in one range pass.
+        if max_rid - min_rid + 1 == len(batch_ids):
+            cur.execute(_DELETE_RANGE_NON_NULL, [min_rid, max_rid], binary=True)
+            cur.execute(_DELETE_RANGE_NULL, [min_rid, max_rid], binary=True)
+        else:
+            id_list = batch_ids.tolist()
+            cur.execute(_DELETE_IDS_NON_NULL, [id_list], binary=True)
+            cur.execute(_DELETE_IDS_NULL, [id_list], binary=True)
 
-    if len(b_hit_rids) > 0:
-        storage.exec(_INSERT_PAIRS, params=[b_hit_rids.tolist(), b_hit_pgcs.tolist()])
-    if len(null_rids) > 0:
-        storage.exec(_INSERT_NULLS, params=[null_rids.tolist()])
+        if len(b_hit_rids) > 0:
+            cur.execute(_INSERT_PAIRS, [b_hit_rids.tolist(), b_hit_pgcs.tolist()], binary=True)
+        if len(null_rids) > 0:
+            cur.execute(_INSERT_NULLS, [null_rids.tolist()], binary=True)
 
     return with_candidates, without_candidates
 

@@ -12,7 +12,7 @@ ProgressCallback = Callable[[float, str], None]
 DistributionCallback = Callable[[list[dict[str, object]], str], None]
 
 # Cap write transactions + Prefect artifact round-trips on 10M+ tables when UI sends small default batch_size.
-_MAX_WRITE_BATCHES = 200
+_MAX_WRITE_BATCHES = 400
 
 
 def run(
