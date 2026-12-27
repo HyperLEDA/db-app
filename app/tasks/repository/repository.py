@@ -5,6 +5,7 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from typing import Any, LiteralString, final
 
 import numpy as np
+import numpy.typing as npt
 import psycopg
 import structlog
 from astropy import table
@@ -1455,28 +1456,35 @@ class Repository(postgres.TransactionalPGRepository):
         with self._crossmatch_cursor("crossmatch_input", query, table_id, radius_deg) as source:
             yield source
 
-    @contextlib.contextmanager
-    def select_crossmatch_source(
+    def select_crossmatch_records(
         self,
-        table_id: int,
         table_name: str,
-        row_filter: sql.Composable | None,
-        pgc_column: str | None,
-        radius_deg: float,
-        record_count: int,
-        *,
-        use_coordinates: bool,
-        use_names: bool,
-    ) -> Generator[CrossmatchSource]:
-        bulk = record_count > crossmatch_query.BULK_THRESHOLD
-        query = crossmatch_query.select_crossmatch_input(
-            crossmatch_query.table_records(table_name, row_filter, pgc_column),
-            use_coordinates=use_coordinates,
-            use_names=use_names,
-            bulk=bulk,
-        )
-        with self._crossmatch_cursor("select_crossmatch_input", query, table_id, radius_deg) as source:
-            yield source
+        row_filter: sql.Composable | None = None,
+    ) -> tuple[int, npt.NDArray[np.int64]]:
+        table_id = layer0.require_table_id(self._storage, table_name)
+        eligible_ids = crossmatch_selection.load_eligible_record_ids(self._storage, table_id, table_name, row_filter)
+        return table_id, eligible_ids
+
+    def run_select_crossmatch_channel(
+        self,
+        channel: crossmatch_selection.SearchChannel,
+        scope: crossmatch_selection.SelectionScope,
+        eligible_ids: npt.NDArray[np.int64],
+    ) -> npt.NDArray[np.void]:
+        return crossmatch_selection.execute_channel(self._storage, channel, scope, eligible_ids)
+
+    def write_select_crossmatch_batch(
+        self,
+        batch_ids: npt.NDArray[np.int64],
+        hit_rids: npt.NDArray[np.int64],
+        hit_pgcs: npt.NDArray[np.int32],
+    ) -> tuple[int, int]:
+        with self.with_tx():
+            return crossmatch_selection.write_selection_batch(self._storage, batch_ids, hit_rids, hit_pgcs)
+
+    def touch_crossmatch_table(self, table_id: int) -> None:
+        with self.with_tx():
+            layer0.touch_tables(self._storage, [table_id])
 
     @contextlib.contextmanager
     def _crossmatch_cursor(
@@ -1587,13 +1595,6 @@ class Repository(postgres.TransactionalPGRepository):
             return
         with self.with_tx():
             crossmatch_data.write_crossmatch_rows(self._storage, rows)
-            layer0.touch_tables(self._storage, [table_id])
-
-    def set_crossmatch_candidates(self, table_id: int, rows: Sequence[tuple[int, Sequence[int]]]) -> None:
-        if not rows:
-            return
-        with self.with_tx():
-            crossmatch_selection.write_candidate_rows(self._storage, rows)
             layer0.touch_tables(self._storage, [table_id])
 
 

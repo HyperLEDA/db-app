@@ -175,12 +175,11 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         table_id = require_table_id(self._storage, table_name)
         counts = self._storage.query_one(
             """
-            SELECT COUNT(*)::int AS total,
-                   COUNT(*) FILTER (WHERE pgc IS NULL)::int AS eligible
-            FROM layer0.records
-            WHERE table_id = %s
+            SELECT
+                (SELECT COUNT(*)::int FROM layer0.records WHERE table_id = %s) AS total,
+                (SELECT COUNT(*)::int FROM layer0.records WHERE table_id = %s AND pgc IS NULL) AS eligible
             """,
-            params=[table_id],
+            params=[table_id, table_id],
         )
         total, eligible = int(counts["total"]), int(counts["eligible"])
         if total == 0 or eligible == 0:
@@ -254,26 +253,25 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         )
         return self._fetch_crossmatch_inputs(query, list(record_ids), radius_deg)
 
-    def fetch_select_crossmatch_inputs(
+    def preview_select_crossmatch(
         self,
         table_name: str,
         record_ids: Sequence[int],
-        pgc_column: str | None,
-        radius_deg: float,
+        channels: Sequence[crossmatch_selection.SearchChannel],
         *,
-        use_coordinates: bool,
-        use_names: bool,
-    ) -> list[dict[str, Any]]:
+        row_limit: int,
+    ) -> crossmatch_selection.PreviewSelectionResult:
         if not record_ids:
-            return []
-        bulk = len(record_ids) > crossmatch_query.BULK_THRESHOLD
-        query = crossmatch_query.select_crossmatch_input(
-            crossmatch_query.id_records(table_name, pgc_column),
-            use_coordinates=use_coordinates,
-            use_names=use_names,
-            bulk=bulk,
+            return crossmatch_selection.PreviewSelectionResult(sample_count=0, candidate_counts={}, rows=[])
+        table_id = require_table_id(self._storage, table_name)
+        return crossmatch_selection.preview_selection(
+            self._storage,
+            table_id,
+            table_name,
+            record_ids,
+            channels,
+            row_limit=row_limit,
         )
-        return self._fetch_crossmatch_inputs(query, list(record_ids), radius_deg)
 
     def _fetch_crossmatch_inputs(
         self, query: sql.Composable, record_ids: list[int], radius_deg: float

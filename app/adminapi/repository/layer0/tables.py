@@ -522,8 +522,8 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
             """
             SELECT record_id, pgc
             FROM layer0.crossmatch_candidates
-            WHERE record_id = ANY(%s)
-            ORDER BY record_id, pgc NULLS LAST
+            WHERE record_id = ANY(%s) AND pgc IS NOT NULL
+            ORDER BY record_id, pgc
             """,
             params=[list(record_ids)],
         )
