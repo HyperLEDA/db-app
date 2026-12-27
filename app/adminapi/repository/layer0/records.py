@@ -1,6 +1,4 @@
-import contextvars
 from collections.abc import Sequence
-from concurrent import futures
 from typing import Any
 
 from psycopg import sql
@@ -21,8 +19,6 @@ _TABLESAMPLE_OVERSAMPLING = 3
 _TABLESAMPLE_RETRY_FACTOR = 4
 _TABLESAMPLE_MIN_SCANNED = 200
 _TABLESAMPLE_RATE_START_PERCENT = 1.0
-_CROSSMATCH_INPUT_STREAMS = 4
-_CROSSMATCH_INPUT_MIN_CHUNK = 100
 
 
 class Layer0RecordRepository(postgres.TransactionalPGRepository):
@@ -256,7 +252,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
-        return self._fetch_crossmatch_input_rows(query, list(record_ids), radius_deg, bulk=bulk)
+        return self._fetch_crossmatch_inputs(query, list(record_ids), radius_deg)
 
     def fetch_select_crossmatch_inputs(
         self,
@@ -277,38 +273,13 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             use_names=use_names,
             bulk=bulk,
         )
-        return self._fetch_crossmatch_input_rows(query, list(record_ids), radius_deg, bulk=bulk)
-
-    def _fetch_crossmatch_input_rows(
-        self, query: sql.Composable, record_ids: list[int], radius_deg: float, *, bulk: bool
-    ) -> list[dict[str, Any]]:
-        if bulk or len(record_ids) < _CROSSMATCH_INPUT_MIN_CHUNK * 2:
-            return self._fetch_crossmatch_inputs(query, record_ids, radius_deg, bulk=bulk)
-
-        # The index path is bound by random reads; on HDD a few concurrent streams overlap the seeks.
-        chunks = [record_ids[i::_CROSSMATCH_INPUT_STREAMS] for i in range(_CROSSMATCH_INPUT_STREAMS)]
-        with futures.ThreadPoolExecutor(max_workers=_CROSSMATCH_INPUT_STREAMS) as executor:
-            # Worker threads do not inherit contextvars, which carry the tracing span; give each its own copy.
-            pending = [
-                executor.submit(
-                    contextvars.copy_context().run,
-                    self._fetch_crossmatch_inputs,
-                    query,
-                    chunk,
-                    radius_deg,
-                    bulk=False,
-                )
-                for chunk in chunks
-            ]
-            return [row for future in pending for row in future.result()]
+        return self._fetch_crossmatch_inputs(query, list(record_ids), radius_deg)
 
     def _fetch_crossmatch_inputs(
-        self, query: sql.Composable, record_ids: list[int], radius_deg: float, *, bulk: bool
+        self, query: sql.Composable, record_ids: list[int], radius_deg: float
     ) -> list[dict[str, Any]]:
         with self.with_tx():
             self._storage.exec("SET TRANSACTION READ ONLY")
-            if bulk:
-                self._storage.exec("SET LOCAL enable_nestloop = off")
             self._storage.exec("SET LOCAL jit = off")
             # RA above 180 deg is valid but makes PostGIS emit a NOTICE per row when casting to geography.
             self._storage.exec("SET LOCAL client_min_messages = warning")

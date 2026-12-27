@@ -135,8 +135,6 @@ def stream_table_pairs(
     storage: postgres.PgStorage,
     table_id: int,
     selection: SubmitV2Selection,
-    *,
-    bulk: bool,
 ) -> Generator[SubmitV2Source]:
     rule_objs = [rule for _, rule in selection.rules]
     deps = crossmatch_rules.union_deps(rule_objs)
@@ -144,7 +142,6 @@ def stream_table_pairs(
         selection.table_name,
         selection.row_filter,
         rule_objs,
-        bulk=bulk,
     )
     copy_query = sql.SQL("COPY ({query}) TO STDOUT (FORMAT BINARY)").format(query=select_query)
     col_types = crossmatch_rules.pair_copy_types(deps)
@@ -154,10 +151,7 @@ def stream_table_pairs(
             conn.execute("SET LOCAL TRANSACTION READ ONLY")
             # Disable LLVM JIT: compiling multi-join plans takes ~2-3s of CPU overhead for zero gain here.
             conn.execute("SET LOCAL jit = off")
-            if bulk:
-                # Hash joins over parallel sequential scans avoid millions of random B-tree probes on whole tables.
-                conn.execute("SET LOCAL enable_nestloop = off")
-                conn.execute("SET LOCAL work_mem = '64MB'")
+            conn.execute("SET LOCAL work_mem = '64MB'")
             with conn.cursor(row_factory=pg_rows.tuple_row) as cur:
                 with cur.copy(copy_query, params=[table_id]) as copy:
                     copy.set_types(col_types)
@@ -260,8 +254,12 @@ def eligible_record_ids_query(table_id: int, selection: SubmitV2Selection) -> sq
         FROM layer0.records r
         {raw_join}
         WHERE {predicates}
-          AND EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)
+          AND (
+              EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id AND c.pgc IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id AND c.pgc IS NULL)
+          )
+          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NULL)
         ORDER BY r.id
         """
     ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
@@ -314,8 +312,12 @@ def count_eligible_record_ids(storage: postgres.PgStorage, table_id: int, select
         FROM layer0.records r
         {raw_join}
         WHERE {predicates}
-          AND EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id)
-          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)
+          AND (
+              EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id AND c.pgc IS NOT NULL)
+              OR EXISTS (SELECT 1 FROM layer0.crossmatch_candidates c WHERE c.record_id = r.id AND c.pgc IS NULL)
+          )
+          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NULL)
         """
     ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
     rows = _query_read_only_no_jit(storage, query, params=[table_id])

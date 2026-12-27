@@ -149,14 +149,11 @@ def test_submit_crossmatch_v2_within_radius_rule(
     assert _pgc(storage, 2) is None
 
 
-@pytest.mark.parametrize("bulk_threshold", [20_000, 0])
 def test_submit_crossmatch_v2_all_rules_multibatch_and_row_filter(
     pg_storage: PostgresTestStorage,
     monkeypatch: pytest.MonkeyPatch,
-    bulk_threshold: int,
 ) -> None:
     storage = pg_storage.storage
-    monkeypatch.setattr("app.lib.crossmatch.query.BULK_THRESHOLD", bulk_threshold)
     monkeypatch.setattr("prefect.artifacts.create_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.update_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.create_table_artifact", lambda **_: UUID(int=2))
@@ -175,7 +172,7 @@ def test_submit_crossmatch_v2_all_rules_multibatch_and_row_filter(
     )
     storage.exec("INSERT INTO layer2.cz (pgc, cz, e_cz) VALUES (100, 3000.0, 10.0), (200, 6000.0, 10.0)")
 
-    table_name = f"submit_v2_all_{bulk_threshold}"
+    table_name = "submit_v2_all"
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
     storage.exec(f'ALTER TABLE rawdata."{table_name}" ADD COLUMN __record_id bigint')
