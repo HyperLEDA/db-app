@@ -10,6 +10,7 @@ from app.adminapi.repository import common, layer1, metadata, references
 from app.adminapi.repository import model as repo_model
 from app.adminapi.repository.layer0 import records, tables
 from app.catalogs import layer1 as layer1_catalogs
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
 from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
@@ -194,23 +195,19 @@ class Repository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
         )
 
-    def fetch_select_crossmatch_inputs(
+    def preview_select_crossmatch(
         self,
         table_name: str,
         record_ids: Sequence[int],
-        pgc_column: str | None,
-        radius_deg: float,
+        channels: Sequence[crossmatch_selection.SearchChannel],
         *,
-        use_coordinates: bool,
-        use_names: bool,
-    ) -> list[dict[str, Any]]:
-        return self._layer0_records.fetch_select_crossmatch_inputs(
+        row_limit: int,
+    ) -> crossmatch_selection.PreviewSelectionResult:
+        return self._layer0_records.preview_select_crossmatch(
             table_name,
             record_ids,
-            pgc_column,
-            radius_deg,
-            use_coordinates=use_coordinates,
-            use_names=use_names,
+            channels,
+            row_limit=row_limit,
         )
 
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:

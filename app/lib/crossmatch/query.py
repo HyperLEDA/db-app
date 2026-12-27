@@ -211,51 +211,6 @@ def crossmatch_input(
     )
 
 
-def select_crossmatch_input(
-    records: sql.Composable, *, use_coordinates: bool, use_names: bool, bulk: bool
-) -> sql.Composed:
-    ctes: list[sql.Composable] = [
-        sql.SQL("rec AS ({records})").format(records=records),
-        _NAMED,
-        _FIRST_NAME,
-    ]
-    if use_names:
-        ctes.append(_SAME_NAME)
-    ctes.append(_POINTS)
-    if use_coordinates:
-        ctes.append(sql.SQL(_neighbors_sql(bulk=bulk, extra_select="")))
-
-    selects: list[sql.Composable] = [
-        sql.SQL("rec.id"),
-        sql.SQL("rec.claimed_pgc"),
-        sql.SQL("points.ra"),
-        sql.SQL("points.dec"),
-        sql.SQL("first_name.design"),
-    ]
-    joins: list[sql.Composable] = [
-        sql.SQL("LEFT JOIN points ON points.id = rec.id"),
-        sql.SQL("LEFT JOIN first_name ON first_name.record_id = rec.id"),
-    ]
-    if use_names:
-        selects.append(sql.SQL("same_name.pgcs AS same_name_pgcs"))
-        joins.append(sql.SQL("LEFT JOIN same_name ON same_name.record_id = rec.id"))
-    if use_coordinates:
-        selects.extend(
-            [
-                sql.SQL("nb.pgcs AS neighbor_pgcs"),
-                sql.SQL("nb.ras AS neighbor_ras"),
-                sql.SQL("nb.decs AS neighbor_decs"),
-                sql.SQL("nb.designs AS neighbor_designs"),
-            ]
-        )
-        joins.append(sql.SQL("LEFT JOIN neighbors nb ON nb.n = points.n"))
-    return sql.SQL("WITH {ctes} SELECT {selects} FROM rec {joins}").format(
-        ctes=sql.SQL(",").join(ctes),
-        selects=sql.SQL(", ").join(selects),
-        joins=sql.SQL(" ").join(joins),
-    )
-
-
 def filtered_record_count(table_name: str, row_filter: sql.Composable) -> sql.Composed:
     raw, id_col = _raw(table_name)
     return sql.SQL(
