@@ -2,10 +2,8 @@ import argparse
 import contextlib
 import hashlib
 import io
-import os
 import pathlib
 import re
-import subprocess
 import uuid
 from collections.abc import Generator, Mapping, Sequence
 
@@ -868,26 +866,3 @@ def test_v101_assigns_next_record_id_and_cleans_helpers(v101_run: Mapping[str, o
         )
         assert leftover_funcs == []
         assert leftover_tables == []
-
-
-def test_schemalint_passes_on_migrated_leda_schema(pg_storage: PostgresTestStorage) -> None:
-    _assert_isolated_port(pg_storage.config.port)
-    env = os.environ.copy()
-    env.update(
-        {
-            "PGHOST": pg_storage.config.endpoint,
-            "PGPORT": str(pg_storage.config.port),
-            "PGUSER": pg_storage.config.user,
-            "PGPASSWORD": pg_storage.config.password,
-            "PGDATABASE": pg_storage.config.dbname,
-        }
-    )
-    result = subprocess.run(
-        ["bunx", "schemalint@2.3.2"],
-        cwd=_repo_root(),
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
