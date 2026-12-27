@@ -11,7 +11,7 @@ from app.lib.crossmatch.rules.engine import accept_outcome, evaluate_rules, pars
 
 def _batch(**kwargs: Any) -> PairBatch:
     defaults: dict[str, Any] = {
-        "record_ids": np.array(["a", "a", "b"], dtype=np.str_),
+        "record_ids": np.array([1, 1, 2], dtype=np.int64),
         "candidate_pgcs": np.array([1, 2, 3], dtype=np.int64),
         "distance_arcsec": np.array([10.0, 100.0, 5.0], dtype=np.float64),
         "same_name": np.array([True, False, True], dtype=np.bool_),
@@ -73,7 +73,7 @@ def test_similar_types_is_symmetric() -> None:
 )
 def test_nature_symmetric_pairs(record_type: str, candidate_type: str, expected: bool) -> None:
     batch = _batch(
-        record_ids=np.array(["a"], dtype=np.str_),
+        record_ids=np.array([1], dtype=np.int64),
         candidate_pgcs=np.array([1], dtype=np.int64),
         record_type=np.array([record_type], dtype=np.str_),
         candidate_type=np.array([candidate_type], dtype=np.str_),
@@ -98,7 +98,7 @@ def test_empty_rules_keep_all() -> None:
     mask, per_rule = evaluate_rules(batch, [], "and")
     assert mask.tolist() == [True, True, True]
     assert per_rule == {}
-    assert surviving_by_record(batch, mask) == {"a": [1, 2], "b": [3]}
+    assert surviving_by_record(batch, mask) == {1: [1, 2], 2: [3]}
 
 
 def test_accept_mode() -> None:

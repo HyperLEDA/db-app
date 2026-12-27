@@ -19,8 +19,6 @@ from app.specs import adminapi as spec
 
 BIBCODE_REGEX = "^([0-9]{4}[A-Za-z0-9&.]{5}[A-Za-z0-9.]{9}[A-Z.])$"
 
-FORBIDDEN_COLUMN_NAMES = {repository.INTERNAL_ID_COLUMN_NAME}
-
 logger = structlog.stdlib.get_logger()
 
 
@@ -122,7 +120,7 @@ class TableUploadManager:
         source_id = ensure_source_id(self._repo, self.clients.ads, r.bibcode)
 
         for col in r.columns:
-            if col.name in FORBIDDEN_COLUMN_NAMES:
+            if repository.is_internal_column(col.name):
                 raise RuleValidationError(f"{col} is a reserved column name")
 
         table_info = domain_descriptions_to_data(r.table_name, r.columns, r.description)
@@ -157,7 +155,7 @@ class TableUploadManager:
                 self._repo.update_table_status(r.table_name, r.status)
 
             for column_name, column_spec in r.columns.items():
-                if column_name not in columns_by_name:
+                if repository.is_internal_column(column_name) or column_name not in columns_by_name:
                     raise NotFoundError("column", column_name)
 
                 column_metadata = columns_by_name[column_name]
@@ -177,8 +175,14 @@ class TableUploadManager:
 
     def add_data(self, r: spec.AddDataRequest) -> spec.AddDataResponse:
         data_df = pandas.DataFrame.from_records(r.data)
-        data_df[repository.INTERNAL_ID_COLUMN_NAME] = _compute_internal_ids(r.table_name, data_df)
-        data_df = data_df.drop_duplicates(subset=repository.INTERNAL_ID_COLUMN_NAME, keep="last")
+        for col_name in data_df.columns:
+            if repository.is_internal_column(str(col_name)):
+                raise RuleValidationError(f"{col_name} is a reserved column name")
+        data_df[repository.ROW_HASH_COLUMN_NAME] = pandas.Series(
+            _compute_row_hashes(r.table_name, data_df),
+            dtype=object,
+        )
+        data_df = data_df.drop_duplicates(subset=repository.ROW_HASH_COLUMN_NAME, keep="last")
 
         with self._repo.with_tx():
             self._repo.insert_raw_data(
@@ -186,10 +190,6 @@ class TableUploadManager:
                     table_name=r.table_name,
                     data=data_df,
                 ),
-            )
-            self._repo.register_records(
-                r.table_name,
-                record_ids=data_df[repository.INTERNAL_ID_COLUMN_NAME].tolist(),
             )
 
         return spec.AddDataResponse()
@@ -367,7 +367,7 @@ class TableUploadManager:
         ucd_data: dict[str, str] = {}
         schema_columns = schema_info.columns.values() if schema_info is not None else ()
         for col in schema_columns:
-            if col.name in FORBIDDEN_COLUMN_NAMES:
+            if repository.is_internal_column(col.name):
                 continue
             if col.description is not None:
                 description_data[col.name] = col.description
@@ -409,7 +409,7 @@ def _column_info_to_presentation(columns: Iterable[postgres.ColumnInfo]) -> list
     res = []
 
     for col in columns:
-        if col.name in FORBIDDEN_COLUMN_NAMES:
+        if repository.is_internal_column(col.name):
             continue
 
         res.append(
@@ -425,7 +425,7 @@ def _column_info_to_presentation(columns: Iterable[postgres.ColumnInfo]) -> list
     return res
 
 
-def _compute_internal_ids(table_name: str, data_df: pandas.DataFrame) -> list[str]:
+def _compute_row_hashes(table_name: str, data_df: pandas.DataFrame) -> list[uuid.UUID]:
     columns = sorted(data_df.columns.tolist())
     numeric = [c for c in columns if isinstance(data_df[c].dtype, np.dtype) and data_df[c].dtype.kind in "iufb"]
     other = [c for c in columns if c not in set(numeric)]
@@ -447,12 +447,12 @@ def _compute_internal_ids(table_name: str, data_df: pandas.DataFrame) -> list[st
     numeric_layout = ",".join(f"{c}:{data_df[c].dtype.str}" for c in numeric)
     prefix = f"{table_name}\x1e{numeric_layout}\x1e{'\x1f'.join(other)}\x1e".encode()
 
-    ids: list[str] = []
+    hashes: list[uuid.UUID] = []
     for i in range(num_rows):
         row = numeric_flat[i * numeric_width : (i + 1) * numeric_width] + b"\x1e" + other_rows[i]
         digest = hashlib.blake2b(prefix + row, digest_size=16).digest()
-        ids.append(str(uuid.UUID(bytes=digest)))
-    return ids
+        hashes.append(uuid.UUID(bytes=digest))
+    return hashes
 
 
 def ensure_source_id(repo: repository.Repository, ads_client: ads.ADSClass, code: str) -> int:
@@ -499,12 +499,20 @@ def domain_descriptions_to_data(
     result: dict[str, postgres.ColumnInfo] = {
         repository.INTERNAL_ID_COLUMN_NAME: postgres.ColumnInfo(
             name=repository.INTERNAL_ID_COLUMN_NAME,
-            data_type=mapping.TYPE_TEXT,
+            data_type=mapping.TYPE_BIGINT,
             description=None,
             unit=None,
             ucd=None,
             not_null=True,
-        )
+        ),
+        repository.ROW_HASH_COLUMN_NAME: postgres.ColumnInfo(
+            name=repository.ROW_HASH_COLUMN_NAME,
+            data_type=mapping.TYPE_UUID,
+            description=None,
+            unit=None,
+            ucd=None,
+            not_null=True,
+        ),
     }
 
     for col in columns:

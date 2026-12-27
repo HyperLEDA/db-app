@@ -1,5 +1,3 @@
-import uuid
-
 import pytest
 import structlog
 from psycopg import sql
@@ -31,10 +29,10 @@ def test_preview_submit_crossmatch_filters(pg_storage: PostgresTestStorage) -> N
     storage = pg_storage.get_storage()
     repo = repository.Repository(storage, structlog.get_logger())
     table_name = "submit_preview_filters"
-    new_id = str(uuid.uuid4())
-    name_false_id = str(uuid.uuid4())
-    matched_id = str(uuid.uuid4())
-    name_null_id = str(uuid.uuid4())
+    new_id = 1
+    name_false_id = 2
+    matched_id = 3
+    name_null_id = 4
     _create_table(repo, table_name)
     with repo.with_tx():
         repo.register_records(table_name, [new_id, name_false_id, matched_id, name_null_id])
@@ -99,14 +97,14 @@ def test_preview_submit_crossmatch_row_filter(pg_storage: PostgresTestStorage) -
     storage = pg_storage.get_storage()
     repo = repository.Repository(storage, structlog.get_logger())
     table_name = "submit_preview_filter"
-    kept_id = str(uuid.uuid4())
-    dropped_id = str(uuid.uuid4())
+    kept_id = 1
+    dropped_id = 2
     _create_table(repo, table_name)
     table = sql.Identifier("rawdata", table_name)
-    storage.exec(sql.SQL("ALTER TABLE {} ADD COLUMN hyperleda_internal_id text").format(table))
+    storage.exec(sql.SQL("ALTER TABLE {} ADD COLUMN __record_id bigint").format(table))
     storage.exec(sql.SQL("ALTER TABLE {} ADD COLUMN survey text").format(table))
     storage.exec(
-        sql.SQL("INSERT INTO {} (hyperleda_internal_id, survey) VALUES (%s, %s), (%s, %s)").format(table),
+        sql.SQL("INSERT INTO {} (__record_id, survey) VALUES (%s, %s), (%s, %s)").format(table),
         params=[kept_id, "SDSS", dropped_id, "other"],
     )
     with repo.with_tx():
@@ -140,15 +138,15 @@ def test_preview_submit_crossmatch_v2(pg_storage: PostgresTestStorage) -> None:
     table_name = "submit_preview_v2"
     _create_table(repo, table_name)
     with repo.with_tx():
-        repo.register_records(table_name, ["near", "far", "zero"])
+        repo.register_records(table_name, [1, 2, 3])
     repo.register_pgcs([100])
     storage.exec(
         "INSERT INTO icrs.data (record_id, ra, dec, e_ra, e_dec) VALUES "
-        "('near', 10.0, 20.0, 0.1, 0.1), ('far', 180.0, 0.0, 0.1, 0.1)"
+        "(1, 10.0, 20.0, 0.1, 0.1), (2, 180.0, 0.0, 0.1, 0.1)"
     )
     storage.exec("INSERT INTO layer2.objects (pgc, name, ra, dec) VALUES (100, 'NGC 100', 10.0, 20.0)")
     with repo.with_tx():
-        write_candidate_rows(storage, [("near", [100]), ("far", [100]), ("zero", [])])
+        write_candidate_rows(storage, [(1, [100]), (2, [100]), (3, [])])
 
     response = CrossmatchManager(repo).preview_submit_v2(
         adminapi.PreviewSubmitCrossmatchV2Request(
@@ -162,9 +160,9 @@ def test_preview_submit_crossmatch_v2(pg_storage: PostgresTestStorage) -> None:
     by_id = {row.record_id: row for row in response.rows}
     assert response.total_count == 3
     assert (response.new_count, response.existing_count) == (2, 1)
-    assert by_id["near"].outcome == "existing"
-    assert by_id["near"].pgc == 100
-    assert by_id["near"].rules == {"within_radius": True}
-    assert by_id["far"].outcome == "new"
-    assert by_id["far"].rules == {"within_radius": False}
-    assert by_id["zero"].outcome == "new"
+    assert by_id[1].outcome == "existing"
+    assert by_id[1].pgc == 100
+    assert by_id[1].rules == {"within_radius": True}
+    assert by_id[2].outcome == "new"
+    assert by_id[2].rules == {"within_radius": False}
+    assert by_id[3].outcome == "new"

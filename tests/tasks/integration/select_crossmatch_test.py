@@ -58,8 +58,8 @@ def test_select_crossmatch_writes_candidates(pg_storage: PostgresTestStorage, mo
     )
     assert tables[-1][0]["count"] + tables[-1][1]["count"] == 2
     assert stored == [
-        {"record_id": "far", "pgc": None},
-        {"record_id": "near", "pgc": 100},
+        {"record_id": 1, "pgc": 100},
+        {"record_id": 2, "pgc": None},
     ]
 
 
@@ -83,12 +83,12 @@ def test_select_crossmatch_rerun_replaces_rows(
         "SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id, pgc NULLS FIRST"
     )
     assert first == [
-        {"record_id": "far", "pgc": None},
-        {"record_id": "near", "pgc": 100},
+        {"record_id": 1, "pgc": 100},
+        {"record_id": 2, "pgc": None},
     ]
     assert second == [
-        {"record_id": "far", "pgc": None},
-        {"record_id": "near", "pgc": None},
+        {"record_id": 1, "pgc": None},
+        {"record_id": 2, "pgc": None},
     ]
 
 
@@ -98,7 +98,7 @@ def test_select_crossmatch_names_channel(pg_storage: PostgresTestStorage, monkey
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
     storage.exec(
         "INSERT INTO designation.data (record_id, design) VALUES (%s, %s)",
-        params=["far", "NGC 1"],
+        params=[2, "NGC 1"],
     )
     _run_select_crossmatch(
         pg_storage,
@@ -112,7 +112,7 @@ def test_select_crossmatch_names_channel(pg_storage: PostgresTestStorage, monkey
         row["record_id"]: row["pgc"]
         for row in storage.query("SELECT record_id, pgc FROM layer0.crossmatch_candidates ORDER BY record_id")
     }
-    assert stored == {"far": 100, "near": None}
+    assert stored == {1: None, 2: 100}
 
 
 def test_select_crossmatch_unions_all_designations_across_batches(
@@ -123,7 +123,7 @@ def test_select_crossmatch_unions_all_designations_across_batches(
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
     storage.exec(
         "INSERT INTO designation.data (record_id, design) VALUES (%s, %s), (%s, %s), (%s, %s)",
-        params=["far", "A_UNMATCHED", "far", "NGC 1", "far", "Z_UNMATCHED"],
+        params=[2, "A_UNMATCHED", 2, "NGC 1", 2, "Z_UNMATCHED"],
     )
     tables = _run_select_crossmatch(
         pg_storage,
@@ -143,6 +143,6 @@ def test_select_crossmatch_unions_all_designations_across_batches(
         {"bucket": "without_candidates", "count": 0, "percent": 0.0},
     ]
     assert stored == [
-        {"record_id": "far", "pgc": 100},
-        {"record_id": "near", "pgc": 100},
+        {"record_id": 1, "pgc": 100},
+        {"record_id": 2, "pgc": 100},
     ]

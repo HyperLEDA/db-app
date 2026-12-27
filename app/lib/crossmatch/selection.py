@@ -10,13 +10,13 @@ from app.lib.storage import postgres
 _DELETE = "DELETE FROM layer0.crossmatch_candidates WHERE record_id = ANY(%s)"
 _INSERT = """
     INSERT INTO layer0.crossmatch_candidates (record_id, pgc)
-    SELECT * FROM unnest(%s::text[], %s::integer[])
+    SELECT * FROM unnest(%s::bigint[], %s::integer[])
 """
 
 
 @dataclass(frozen=True)
 class SelectedRecord:
-    record_id: str
+    record_id: int
     candidates: list[int]
     designation: str | None
     ra: float | None
@@ -34,22 +34,22 @@ def select_inputs(
     layer2_pgcs: Callable[[list[int]], set[int]],
 ) -> list[SelectedRecord]:
     record_pgc_by_id = (
-        {str(row["id"]): int(row["claimed_pgc"]) if row["claimed_pgc"] is not None else None for row in inputs}
+        {int(row["id"]): int(row["claimed_pgc"]) if row["claimed_pgc"] is not None else None for row in inputs}
         if pgc_column is not None
         else {}
     )
     claimed = {pgc for pgc in record_pgc_by_id.values() if pgc is not None}
     existing_pgcs = layer2_pgcs(list(claimed)) if claimed else set()
 
-    same_name_pgcs_by_record: dict[str, set[int]] = defaultdict(set)
+    same_name_pgcs_by_record: dict[int, set[int]] = defaultdict(set)
     if use_names:
         for row in inputs:
             for pgc in row["same_name_pgcs"] or []:
-                same_name_pgcs_by_record[str(row["id"])].add(int(pgc))
+                same_name_pgcs_by_record[int(row["id"])].add(int(pgc))
 
-    by_record: dict[str, Mapping[str, Any]] = {}
+    by_record: dict[int, Mapping[str, Any]] = {}
     for row in inputs:
-        by_record[str(row["id"])] = row
+        by_record[int(row["id"])] = row
 
     selected: list[SelectedRecord] = []
     for record_id, row in by_record.items():
@@ -98,12 +98,12 @@ def select_inputs(
     return selected
 
 
-def write_candidate_rows(storage: postgres.PgStorage, rows: Sequence[tuple[str, Sequence[int]]]) -> None:
+def write_candidate_rows(storage: postgres.PgStorage, rows: Sequence[tuple[int, Sequence[int]]]) -> None:
     if not rows:
         return
     latest = {record_id: list(pgcs) for record_id, pgcs in rows}
     record_ids = list(latest)
-    insert_ids: list[str] = []
+    insert_ids: list[int] = []
     insert_pgcs: list[int | None] = []
     for record_id, pgcs in latest.items():
         if not pgcs:

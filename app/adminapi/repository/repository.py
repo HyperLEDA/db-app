@@ -59,7 +59,7 @@ class Repository(postgres.TransactionalPGRepository):
     def fetch_table(
         self,
         table_name: str,
-        offset: str | None = None,
+        offset: int | None = None,
         columns: list[str] | None = None,
         order_column: str | None = None,
         order_direction: str = "asc",
@@ -70,7 +70,7 @@ class Repository(postgres.TransactionalPGRepository):
     def fetch_raw_data(
         self,
         table_name: str,
-        offset: str | None = None,
+        offset: int | None = None,
         columns: list[str] | None = None,
         order_column: str | None = None,
         order_direction: str = "asc",
@@ -96,9 +96,9 @@ class Repository(postgres.TransactionalPGRepository):
         has_pgc: bool | None = None,
         pgc_value: int | None = None,
         triage_status: str | None = None,
-        record_id: str | None = None,
-        after_id: str | None = None,
-        before_id: str | None = None,
+        record_id: int | None = None,
+        after_id: int | None = None,
+        before_id: int | None = None,
     ) -> list[model.TableRecord]:
         return self._layer0_tables.fetch_records(
             table_name,
@@ -161,10 +161,10 @@ class Repository(postgres.TransactionalPGRepository):
     def rename_raw_table(self, old_table_name: str, new_table_name: str) -> None:
         return self._layer0_tables.rename_raw_table(old_table_name, new_table_name)
 
-    def register_records(self, table_name: str, record_ids: list[str]) -> None:
+    def register_records(self, table_name: str, record_ids: Sequence[int]) -> None:
         return self._layer0_records.register_records(table_name, record_ids)
 
-    def set_crossmatch_results(self, rows: list[tuple[str, enums.RecordTriageStatus, list[int]]]) -> None:
+    def set_crossmatch_results(self, rows: list[tuple[int, enums.RecordTriageStatus, list[int]]]) -> None:
         return self._layer0_records.set_crossmatch_results(rows)
 
     def sample_crossmatch_records(
@@ -172,13 +172,13 @@ class Repository(postgres.TransactionalPGRepository):
         table_name: str,
         limit: int,
         row_filter: sql.Composable | None = None,
-    ) -> tuple[list[str], int, int]:
+    ) -> tuple[list[int], int, int]:
         return self._layer0_records.sample_crossmatch_records(table_name, limit, row_filter)
 
     def fetch_crossmatch_inputs(
         self,
         table_name: str,
-        record_ids: list[str],
+        record_ids: Sequence[int],
         pgc_column: str | None,
         radius_deg: float,
         *,
@@ -197,7 +197,7 @@ class Repository(postgres.TransactionalPGRepository):
     def fetch_select_crossmatch_inputs(
         self,
         table_name: str,
-        record_ids: list[str],
+        record_ids: Sequence[int],
         pgc_column: str | None,
         radius_deg: float,
         *,
@@ -216,10 +216,10 @@ class Repository(postgres.TransactionalPGRepository):
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
         return self._layer0_records.layer2_pgcs(pgcs)
 
-    def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
+    def upsert_pgc(self, pgcs: dict[int, int | None]) -> None:
         return self._layer0_records.upsert_pgc(pgcs)
 
-    def assign_record_pgcs(self, record_ids: list[str]) -> None:
+    def assign_record_pgcs(self, record_ids: Sequence[int]) -> None:
         return self._layer0_records.assign_record_pgcs(record_ids)
 
     def preview_submit_crossmatch(
@@ -260,7 +260,7 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         table: str,
         columns: list[str],
-        ids: list[str],
+        ids: Sequence[int],
         data: list[list[Any]],
         conflict_keys: list[str] | None = None,
     ) -> None:
@@ -270,22 +270,22 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         table: str,
         columns: list[str],
-        ids: list[str],
+        ids: Sequence[int],
         data: list[list[Any]],
         conflict_keys: list[str] | None = None,
     ) -> None:
         return self._layer1.probe_structured_insert(table, columns, ids, data, conflict_keys)
 
-    def get_designation_records(self, record_ids: list[str]) -> list[model.DesignationRecord | None]:
+    def get_designation_records(self, record_ids: Sequence[int]) -> list[model.DesignationRecord | None]:
         return self._layer1.get_designation_records(record_ids)
 
-    def get_icrs_records(self, record_ids: list[str]) -> list[model.ICRSRecord | None]:
+    def get_icrs_records(self, record_ids: Sequence[int]) -> list[model.ICRSRecord | None]:
         return self._layer1.get_icrs_records(record_ids)
 
-    def get_redshift_records(self, record_ids: list[str]) -> list[model.RedshiftRecord | None]:
+    def get_redshift_records(self, record_ids: Sequence[int]) -> list[model.RedshiftRecord | None]:
         return self._layer1.get_redshift_records(record_ids)
 
-    def get_nature_records(self, record_ids: list[str]) -> list[model.NatureRecord | None]:
+    def get_nature_records(self, record_ids: Sequence[int]) -> list[model.NatureRecord | None]:
         return self._layer1.get_nature_records(record_ids)
 
     def query_with_metadata(

@@ -78,14 +78,14 @@ def test_find_pgcs_by_designation(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "desig_table")
-    layer_seed.register_records(storage, "desig_table", ["r1", "r2", "r3"])
+    layer_seed.register_records(storage, "desig_table", [1, 2, 3])
     layer_seed.register_pgcs(storage, [10, 20, 30])
-    layer_seed.upsert_pgc(storage, {"r1": 10, "r2": 20, "r3": 30})
+    layer_seed.upsert_pgc(storage, {1: 10, 2: 20, 3: 30})
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["r1", "r2", "r3"],
+        [1, 2, 3],
         [["IC 1440"], ["NGC 500"], ["IC 999"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -100,12 +100,12 @@ def test_find_pgcs_by_designation_ranks_by_match_closeness(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "desig_table")
-    record_ids = ["r1", "r2", "r3", "r4", "r5"]
+    record_ids = [1, 2, 3, 4, 5]
     layer_seed.register_records(storage, "desig_table", record_ids)
     layer_seed.register_pgcs(storage, [10, 20, 30, 40, 50])
     layer_seed.upsert_pgc(
         storage,
-        {"r1": 10, "r2": 20, "r3": 30, "r4": 40, "r5": 50},
+        {1: 10, 2: 20, 3: 30, 4: 40, 5: 50},
     )
     layer_seed.save_structured_data(
         storage,
@@ -135,14 +135,14 @@ def test_find_pgcs_by_designation_exact_deduplicates_and_paginates(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "desig_exact")
-    layer_seed.register_records(storage, "desig_exact", ["r1", "r2", "r3", "r4", "unassigned"])
+    layer_seed.register_records(storage, "desig_exact", [1, 2, 3, 4, 6])
     layer_seed.register_pgcs(storage, [30, 10, 20])
-    layer_seed.upsert_pgc(storage, {"r1": 30, "r2": 10, "r3": 20, "r4": 10})
+    layer_seed.upsert_pgc(storage, {1: 30, 2: 10, 3: 20, 4: 10})
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["r1", "r2", "r3", "r4", "unassigned"],
+        [1, 2, 3, 4, 6],
         [["M 31"], ["M 31"], ["M 31"], ["M 31"], ["M 31"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )

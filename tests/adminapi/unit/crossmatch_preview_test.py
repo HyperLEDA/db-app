@@ -8,7 +8,7 @@ from app.specs import adminapi
 
 
 def _row(
-    rid: str,
+    rid: int,
     ra: float,
     dec: float,
     *,
@@ -37,11 +37,11 @@ def _row(
 
 def test_preview_crossmatch_matches_sampled_records() -> None:
     repo = mock.Mock()
-    repo.sample_crossmatch_records.return_value = (["near", "far", "hit"], 8, 8)
+    repo.sample_crossmatch_records.return_value = ([1, 2, 3], 8, 8)
     repo.fetch_crossmatch_inputs.return_value = [
-        _row("near", 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[100]),
-        _row("far", 180.0, 0.0),
-        _row("hit", 11.0, 21.0, pgcs=[200, 201]),
+        _row(1, 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[100]),
+        _row(2, 180.0, 0.0),
+        _row(3, 11.0, 21.0, pgcs=[200, 201]),
     ]
     repo.layer2_pgcs.return_value = set()
     response = CrossmatchManager(repo).preview(adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30))
@@ -51,22 +51,22 @@ def test_preview_crossmatch_matches_sampled_records() -> None:
     existing, new, colliding = by_status["existing"], by_status["new"], by_status["colliding"]
     assert existing.triage == "resolved" and existing.count == 1
     assert existing.parameters == adminapi.PreviewCrossmatchParameters(coordinates=True, name=True)
-    assert [r.record_id for r in existing.rows] == ["near"]
+    assert [r.record_id for r in existing.rows] == [1]
     assert existing.rows[0].candidates == [100] and existing.rows[0].neighbors[0].pgc == 100
-    assert new.triage == "resolved" and [r.record_id for r in new.rows] == ["far"] and new.rows[0].candidates == []
+    assert new.triage == "resolved" and [r.record_id for r in new.rows] == [2] and new.rows[0].candidates == []
     assert new.parameters == adminapi.PreviewCrossmatchParameters(coordinates=False, name=False)
     assert colliding.triage == "pending" and colliding.count == 1
-    assert [r.record_id for r in colliding.rows] == ["hit"] and set(colliding.rows[0].candidates) == {200, 201}
+    assert [r.record_id for r in colliding.rows] == [3] and set(colliding.rows[0].candidates) == {200, 201}
     repo.sample_crossmatch_records.assert_called_once_with("raw", 1000, None)
     repo.fetch_crossmatch_inputs.assert_called_once_with(
-        "raw", ["near", "far", "hit"], None, 30 / 3600, include_redshift=False, include_nature=False
+        "raw", [1, 2, 3], None, 30 / 3600, include_redshift=False, include_nature=False
     )
 
 
 def test_preview_crossmatch_uses_sample_size() -> None:
     repo = mock.Mock()
-    repo.sample_crossmatch_records.return_value = (["a"], 1, 1)
-    repo.fetch_crossmatch_inputs.return_value = [_row("a", 180.0, 0.0)]
+    repo.sample_crossmatch_records.return_value = ([1], 1, 1)
+    repo.fetch_crossmatch_inputs.return_value = [_row(1, 180.0, 0.0)]
     repo.layer2_pgcs.return_value = set()
     CrossmatchManager(repo).preview(
         adminapi.PreviewCrossmatchRequest(table_name="raw", radius_arcsec=30, sample_size=250)
@@ -76,7 +76,7 @@ def test_preview_crossmatch_uses_sample_size() -> None:
 
 def test_preview_crossmatch_returns_subset_of_sample() -> None:
     repo = mock.Mock()
-    resolved, pending = [f"r{i}" for i in range(25)], [f"p{i}" for i in range(15)]
+    resolved, pending = list(range(1, 26)), list(range(101, 116))
     repo.sample_crossmatch_records.return_value = (resolved + pending, 100, 100)
     repo.fetch_crossmatch_inputs.return_value = [
         *[_row(rid, 180.0, 0.0) for rid in resolved],

@@ -74,22 +74,22 @@ def _import_two_catalogs(
     layer_seed.register_records(
         storage,
         "test_import_two_catalogs",
-        ["123", "124"],
+        [123, 124],
     )
     layer_seed.register_pgcs(storage, [1234, 1245])
-    layer_seed.upsert_pgc(storage, {"123": 1234, "124": 1245})
+    layer_seed.upsert_pgc(storage, {123: 1234, 124: 1245})
     layer_seed.save_structured_data(
         storage,
         "icrs.data",
         ["ra", "e_ra", "dec", "e_dec"],
-        ["123", "124"],
+        [123, 124],
         [[12, 0.2, 13, 0.2], [14, 0.2, 15, 0.2]],
     )
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["123", "124"],
+        [123, 124],
         [["test1"], ["test2"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -122,9 +122,9 @@ def test_updated_objects(
     layer_seed.register_records(
         storage,
         "test_updated_objects",
-        ["125", "126"],
+        [125, 126],
     )
-    layer_seed.upsert_pgc(storage, {"125": 1234, "126": 1234})
+    layer_seed.upsert_pgc(storage, {125: 1234, 126: 1234})
 
     last_update_dt = repo.get_last_update_time(layer2.Catalog.OBJECTS)
 
@@ -132,7 +132,7 @@ def test_updated_objects(
         storage,
         "designation.data",
         ["design"],
-        ["125", "126"],
+        [125, 126],
         [["test3"], ["test3"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -160,7 +160,7 @@ def test_layer1_only_update_recalculates_layer2(
         storage,
         "icrs.data",
         ["ra", "e_ra", "dec", "e_dec"],
-        ["123"],
+        [123],
         [[22.0, 0.2, 23.0, 0.2]],
     )
 
@@ -203,14 +203,14 @@ def test_watermark_dry_run_and_late_change_log(
 
     watermark = repo.get_last_update_time(layer2.Catalog.OBJECTS)
     _ = _get_table(storage, "test_race")
-    layer_seed.register_records(storage, "test_race", ["race1"])
+    layer_seed.register_records(storage, "test_race", [1])
     layer_seed.register_pgcs(storage, [7777])
-    layer_seed.upsert_pgc(storage, {"race1": 7777})
+    layer_seed.upsert_pgc(storage, {1: 7777})
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["race1"],
+        [1],
         [["race"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -229,9 +229,9 @@ def test_import_photometry_saves_averaged_bands(
     pg_storage: PostgresTestStorage,
 ) -> None:
     _ = _get_table(storage, "test_import_photometry")
-    layer_seed.register_records(storage, "test_import_photometry", ["phot1"])
+    layer_seed.register_records(storage, "test_import_photometry", [1])
     layer_seed.register_pgcs(storage, [8801])
-    layer_seed.upsert_pgc(storage, {"phot1": 8801})
+    layer_seed.upsert_pgc(storage, {1: 8801})
     storage.exec(
         "INSERT INTO layer2.photometry (pgc, band, mag, e_mag) VALUES (%s, %s, %s, %s)",
         params=[8801, "R", 9.0, 0.1],
@@ -240,7 +240,7 @@ def test_import_photometry_saves_averaged_bands(
         storage,
         layer1.PhotometryTotalCatalogObject.layer1_table(),
         ["band", "mag", "e_mag", "method"],
-        ["phot1", "phot1", "phot1"],
+        [1, 1, 1],
         [["V", 12.0, 0.1, "psf"], ["V", 14.0, 0.1, "model"], ["B", 15.0, None, "psf"]],
         conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
     )
@@ -268,14 +268,14 @@ def test_import_corrected_photometry_applies_galactic_and_internal(
     pg_storage: PostgresTestStorage,
 ) -> None:
     _ = _get_table(storage, "test_corrected_photometry")
-    layer_seed.register_records(storage, "test_corrected_photometry", ["c8810", "c8811"])
+    layer_seed.register_records(storage, "test_corrected_photometry", [8810, 8811])
     layer_seed.register_pgcs(storage, [8810, 8811, 8812])
-    layer_seed.upsert_pgc(storage, {"c8810": 8810, "c8811": 8811})
+    layer_seed.upsert_pgc(storage, {8810: 8810, 8811: 8811})
     layer_seed.save_structured_data(
         storage,
         layer1.PhotometryTotalCatalogObject.layer1_table(),
         ["band", "mag", "e_mag", "method"],
-        ["c8810", "c8811"],
+        [8810, 8811],
         [["g", 15.0, 0.05, "psf"], ["g", 12.0, 0.2, "psf"]],
         conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
     )
@@ -341,14 +341,14 @@ def test_import_all_catalogs_streams_records(
 ) -> None:
     monkeypatch.setattr("app.tasks.repository.repository.BULK_NEW_RECORDS_PGC_THRESHOLD", 0)
     _ = _get_table(storage, "test_import_all_stream")
-    layer_seed.register_records(storage, "test_import_all_stream", ["s1", "s2"])
+    layer_seed.register_records(storage, "test_import_all_stream", [1, 2])
     layer_seed.register_pgcs(storage, [9101, 9102])
-    layer_seed.upsert_pgc(storage, {"s1": 9101, "s2": 9102})
+    layer_seed.upsert_pgc(storage, {1: 9101, 2: 9102})
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["s1", "s2"],
+        [1, 2],
         [["NGC 9101"], ["NGC 9102"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -356,14 +356,14 @@ def test_import_all_catalogs_streams_records(
         storage,
         "icrs.data",
         ["ra", "e_ra", "dec", "e_dec"],
-        ["s1", "s2"],
+        [1, 2],
         [[10.0, 0.1, 20.0, 0.1], [30.0, 0.1, 40.0, 0.1]],
     )
     layer_seed.save_structured_data(
         storage,
         layer1.RedshiftCatalogObject.layer1_table(),
         ["cz", "e_cz"],
-        ["s1", "s2"],
+        [1, 2],
         [[1500.0, 15.0], [2500.0, None]],
         conflict_keys=layer1.RedshiftCatalogObject.layer1_primary_keys(),
     )
@@ -371,7 +371,7 @@ def test_import_all_catalogs_streams_records(
         storage,
         layer1.MorphologyTCatalogObject.layer1_table(),
         ["value", "em_value", "ep_value", "method"],
-        ["s1", "s2"],
+        [1, 2],
         [[3.0, 0.5, 0.5, "expert"], [5.0, None, None, "expert"]],
         conflict_keys=layer1.MorphologyTCatalogObject.layer1_primary_keys(),
     )
@@ -379,7 +379,7 @@ def test_import_all_catalogs_streams_records(
         storage,
         layer1.GeometryCatalogObject.layer1_table(),
         ["band", "method", "level", "isophote", "a", "b", "pa"],
-        ["s1", "s2"],
+        [1, 2],
         [["B", "isophotal", None, 25.0, 30.0, 15.0, 45.0], ["V", "petrosian", 50.0, None, 12.0, 8.0, 90.0]],
         conflict_keys=layer1.GeometryCatalogObject.layer1_primary_keys(),
     )
@@ -387,7 +387,7 @@ def test_import_all_catalogs_streams_records(
         storage,
         layer1.PhotometryTotalCatalogObject.layer1_table(),
         ["band", "mag", "e_mag", "method"],
-        ["s1", "s2"],
+        [1, 2],
         [["V", 11.5, 0.05, "psf"], ["B", 13.5, None, "psf"]],
         conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
     )

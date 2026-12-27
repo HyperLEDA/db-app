@@ -79,7 +79,11 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
         needed = set().union(*(expr.referenced_columns for expr in parsed.values()))
         table_name = str(values["table_name"])
         raw_info = self.repository.get_table_metadata(layer0.RAWDATA_SCHEMA, table_name)
-        _require_columns(table_name, needed, set(raw_info.columns))
+        _require_columns(
+            table_name,
+            needed,
+            {name for name in raw_info.columns if not layer0.is_internal_column(name)},
+        )
         column_units = {name: col.unit for name, col in raw_info.columns.items() if col.unit}
         output_columns = [field.name for field in schema.fields if field.name in expressions]
         fields_by_name = {
@@ -98,7 +102,7 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
         processed = 0
         rows_written_total = 0
         skip_foreign_keys = total > _SKIP_FOREIGN_KEYS_MIN_ROWS
-        fetch_columns = [name for name in sorted(needed) if name != layer0.INTERNAL_ID_COLUMN_NAME]
+        fetch_columns = [name for name in sorted(needed) if not layer0.is_internal_column(name)]
         run_started = time.perf_counter()
 
         def consume(rows: list[dict[str, Any]], *, done: int, span: int, **log_fields: Any) -> None:
@@ -153,14 +157,14 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
                 pages_done = min(start_page + pages_per_batch, total_pages)
                 consume(rows, done=pages_done, span=total_pages, start_page=start_page, pages=pages)
         else:
-            after_id = ""
+            after_id = 0
             batch_size = int(values["batch_size"])
             while True:
                 rows = self.repository.fetch_rawdata_keyset(table_name, fetch_columns, after_id, batch_size, row_filter)
                 if not rows:
                     break
                 consume(rows, done=min(processed + len(rows), total), span=total)
-                after_id = str(rows[-1][layer0.INTERNAL_ID_COLUMN_NAME])
+                after_id = int(rows[-1][layer0.INTERNAL_ID_COLUMN_NAME])
         if rows_written_total:
             self.repository.touch_table(table_name)
             # Bulk inserts rarely reach the autovacuum insert threshold; without this index-only scans hit the heap.

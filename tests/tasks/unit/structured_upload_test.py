@@ -47,7 +47,7 @@ class _Repo:
         return 1
 
     def fetch_rawdata_keyset(self, *args: object) -> list[dict[str, Any]]:
-        after_id = str(args[2])
+        after_id = int(args[2])
         self.keyset = [*getattr(self, "keyset", []), after_id]
         return [] if after_id else self.rows
 
@@ -55,7 +55,7 @@ class _Repo:
         self,
         catalog: layer1.Catalog,
         columns: list[str],
-        ids: list[str],
+        ids: list[int],
         data: list[list[Any]],
         *,
         skip_foreign_keys: bool = False,
@@ -100,7 +100,7 @@ def _field(name: str, data_type: str, unit: str | None = None) -> spec.CatalogFi
 
 def _rows(**columns: list[Any]) -> list[dict[str, Any]]:
     size = len(next(iter(columns.values())))
-    return [{layer0.INTERNAL_ID_COLUMN_NAME: f"r{i}", **{n: v[i] for n, v in columns.items()}} for i in range(size)]
+    return [{layer0.INTERNAL_ID_COLUMN_NAME: i + 1, **{n: v[i] for n, v in columns.items()}} for i in range(size)]
 
 
 def _evaluate(
@@ -108,7 +108,7 @@ def _evaluate(
     fields: list[spec.CatalogField],
     rows: list[dict[str, Any]],
     column_units: dict[str, str] | None = None,
-) -> tuple[list[str], list[list[Any]]]:
+) -> tuple[list[int], list[list[Any]]]:
     return formula.evaluate_batch(
         rows,
         [f.name for f in fields],
@@ -138,17 +138,19 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     text_repo = _Repo(
         {
-            ("designation", "data"): _table("designation", "data", [_col("record_id", "text"), _col("design", "text")]),
+            ("designation", "data"): _table(
+                "designation", "data", [_col("record_id", "bigint"), _col("design", "text")]
+            ),
             ("rawdata", "raw_design"): _table(
                 "rawdata",
                 "raw_design",
-                [_col(layer0.INTERNAL_ID_COLUMN_NAME, "text"), _col("design", "text", not_null=False)],
+                [_col(layer0.INTERNAL_ID_COLUMN_NAME, "bigint"), _col("design", "text", not_null=False)],
             ),
         },
         [
-            {layer0.INTERNAL_ID_COLUMN_NAME: "r1", "design": "NGC 1"},
-            {layer0.INTERNAL_ID_COLUMN_NAME: "r2", "design": None},
-            {layer0.INTERNAL_ID_COLUMN_NAME: "r3", "design": "IC 10"},
+            {layer0.INTERNAL_ID_COLUMN_NAME: 1, "design": "NGC 1"},
+            {layer0.INTERNAL_ID_COLUMN_NAME: 2, "design": None},
+            {layer0.INTERNAL_ID_COLUMN_NAME: 3, "design": "IC 10"},
         ],
         3,
     )
@@ -159,7 +161,7 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch,
     )
     catalog, columns, ids, data, skip_foreign_keys = text_repo.saved[0]
-    assert (catalog, columns, ids) == (layer1.Catalog.DESIGNATION, ["design"], ["r1", "r3"])
+    assert (catalog, columns, ids) == (layer1.Catalog.DESIGNATION, ["design"], [1, 3])
     assert data == [["NGC 1"], ["IC 10"]] and skip_foreign_keys is False
     assert text_repo.touched == ["raw_design"] and text_repo.vacuumed == ["designation.data"]
     assert progress == [0, 99, 100]
@@ -171,12 +173,12 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
                 "rawdata",
                 "raw_icrs",
                 [
-                    _col(layer0.INTERNAL_ID_COLUMN_NAME, "text"),
+                    _col(layer0.INTERNAL_ID_COLUMN_NAME, "bigint"),
                     _col("ra", "double precision", unit="arcmin", not_null=False),
                 ],
             ),
         },
-        [{layer0.INTERNAL_ID_COLUMN_NAME: "r1", "ra": 60.0}, {layer0.INTERNAL_ID_COLUMN_NAME: "r2", "ra": None}],
+        [{layer0.INTERNAL_ID_COLUMN_NAME: 1, "ra": 60.0}, {layer0.INTERNAL_ID_COLUMN_NAME: 2, "ra": None}],
         2,
     )
     progress = _run(
@@ -187,7 +189,7 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert num_repo.touched == ["raw_icrs"] and num_repo.vacuumed == ["icrs.data"]
     catalog, columns, ids, data, skip_foreign_keys = num_repo.saved[0]
-    assert (catalog, columns, ids) == (layer1.Catalog.ICRS, ["ra"], ["r1"])
+    assert (catalog, columns, ids) == (layer1.Catalog.ICRS, ["ra"], [1])
     assert skip_foreign_keys is False
     assert data[0][0] == pytest.approx(1) and progress == [0, 99, 100]
 
@@ -207,7 +209,7 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     task.repository = text_repo
     task.run()
-    assert text_repo.keyset == ["", "r3"] and not text_repo.paged
+    assert text_repo.keyset == [0, 3] and not text_repo.paged
 
 
 @pytest.mark.parametrize(
@@ -218,7 +220,7 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             [_field("ra", "float"), _field("dec", "float")],
             _rows(a=[1.0, 2.0, None, 4.0], b=[1.0, None, 3.0, 4.0]),
             None,
-            ["r0", "r3"],
+            [1, 4],
             [[1.0, 1.0], [4.0, 4.0]],
         ),
         (
@@ -226,7 +228,7 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             [_field("ra", "float", "arcsec"), _field("n", "int"), _field("note", "str")],
             _rows(a=[1.9, 2.1]),
             None,
-            ["r0", "r1"],
+            [1, 2],
             [[pytest.approx(0.1), 1, "best"], [pytest.approx(0.1), 2, "best"]],
         ),
         (
@@ -234,7 +236,7 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             [_field("ra", "float", "deg")],
             _rows(a=[60.0, 120.0]),
             {"a": "arcmin"},
-            ["r0", "r1"],
+            [1, 2],
             [[pytest.approx(1.0)], [pytest.approx(2.0)]],
         ),
         (
@@ -247,16 +249,16 @@ def test_params_model_and_upload_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             [_field("a", "str"), _field("b", "str"), _field("c", "str"), _field("d", "str")],
             _rows(x=[2.0, 2.5], s=["p", "q"]),
             None,
-            ["r0", "r1"],
+            [1, 2],
             [["2", "px", "xp", "G"], ["2.5", "qx", "xq", "*"]],
         ),
-        ({"a": 'col("x")'}, [_field("a", "str")], _rows(x=[2.0, 2.5]), None, ["r0", "r1"], [["2"], ["2.5"]]),
+        ({"a": 'col("x")'}, [_field("a", "str")], _rows(x=[2.0, 2.5]), None, [1, 2], [["2"], ["2.5"]]),
         (
             {"ra": 'to_deg(col("ra_text"))'},
             [_field("ra", "float", "deg")],
             _rows(ra_text=["01 00 00", "12 00 00"]),
             {"ra_text": "hourangle"},
-            ["r0", "r1"],
+            [1, 2],
             [[pytest.approx(15.0)], [pytest.approx(180.0)]],
         ),
     ],
@@ -277,7 +279,7 @@ def test_evaluate_batch_cases(case: tuple[Any, ...]) -> None:
             [_field("x", "float")],
             _rows(a=[1.0, -1.0, 0.0]),
             None,
-            r"'x'.*2 non-finite.*r1.*a=-1.0",
+            r"'x'.*2 non-finite.*rec_2.*a=-1.0",
         ),
         ({"x": '1 / col("a")'}, [_field("x", "float")], _rows(a=[0.0]), None, "non-finite"),
         ({"ra": 'col("a")'}, [_field("ra", "float", "deg")], _rows(a=[1.0]), {"a": "km"}, "failed to convert 'ra'"),

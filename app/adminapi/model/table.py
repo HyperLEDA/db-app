@@ -16,7 +16,7 @@ class Layer0RawData:
 
 @dataclass
 class TableRecord:
-    id: str
+    id: int
     original_data: dict[str, Any]
     pgc: int | None
     triage_status: str

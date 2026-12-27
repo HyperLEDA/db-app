@@ -5,6 +5,7 @@ from typing import Any
 import numpy as np
 from astropy import units as u
 
+from app.lib import record_id
 from app.lib.formula import core, errors, values
 
 
@@ -37,12 +38,12 @@ def prepare_batch(
     referenced: Sequence[str],
     column_units: Mapping[str, str],
     id_column: str,
-) -> tuple[list[Mapping[str, Any]], list[str], dict[str, values.Value]]:
+) -> tuple[list[Mapping[str, Any]], list[int], dict[str, values.Value]]:
     keep = np.ones(len(rows), dtype=bool)
     for column in referenced:
         keep &= np.fromiter((row.get(column) is not None for row in rows), dtype=bool, count=len(rows))
     kept = [row for row, flag in zip(rows, keep, strict=True) if flag]
-    ids = [str(row[id_column]) for row in kept]
+    ids = [int(row[id_column]) for row in kept]
     columns = {
         column: values.column_quantity([row[column] for row in kept], column_units.get(column, ""))
         for column in referenced
@@ -58,7 +59,7 @@ def evaluate_batch(
     fields_by_name: Mapping[str, OutputField],
     column_units: Mapping[str, str],
     id_column: str,
-) -> tuple[list[str], list[list[Any]]]:
+) -> tuple[list[int], list[list[Any]]]:
     referenced = sorted(set().union(*(expr.referenced_columns for expr in parsed.values())))
     kept, ids, columns = prepare_batch(rows, referenced, column_units, id_column)
     if not kept:
@@ -78,7 +79,7 @@ def evaluate_field(
     columns: Mapping[str, values.Value],
     column_units: Mapping[str, str],
     rows: Sequence[Mapping[str, Any]],
-    ids: Sequence[str],
+    ids: Sequence[int],
 ) -> list[Any]:
     if field.data_type in _FLOAT_TYPES or field.data_type in _INT_TYPES:
         return _evaluate_numeric(field, source, expression, columns, column_units, rows, ids)
@@ -92,7 +93,7 @@ def _evaluate_numeric(
     columns: Mapping[str, values.Value],
     column_units: Mapping[str, str],
     rows: Sequence[Mapping[str, Any]],
-    ids: Sequence[str],
+    ids: Sequence[int],
 ) -> list[Any]:
     size = len(rows)
     try:
@@ -126,7 +127,7 @@ def _check_finite(
     expression: core.Expression,
     numbers: np.ndarray,
     rows: Sequence[Mapping[str, Any]],
-    ids: Sequence[str],
+    ids: Sequence[int],
 ) -> None:
     bad = np.flatnonzero(~np.isfinite(numbers))
     if len(bad) == 0:
@@ -135,7 +136,8 @@ def _check_finite(
     inputs = ", ".join(f"{column}={rows[first][column]!r}" for column in sorted(expression.referenced_columns))
     raise RuntimeError(
         f"{field.name!r} ({source!r}) produced {len(bad)} non-finite value(s) out of {len(numbers)} rows; "
-        f"first at record {ids[first]}, value {numbers[first]!r}" + (f", inputs: {inputs}" if inputs else "")
+        f"first at record {record_id.format_record_id(ids[first])}, value {numbers[first]!r}"
+        + (f", inputs: {inputs}" if inputs else "")
     )
 
 
