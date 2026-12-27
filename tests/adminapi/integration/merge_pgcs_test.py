@@ -1,5 +1,4 @@
 import datetime
-import uuid
 
 import pydantic
 import pytest
@@ -38,7 +37,7 @@ def _create_table(repo: repository.Repository, table_name: str) -> None:
 def _register_with_pgcs(
     repo: repository.Repository,
     table_name: str,
-    record_pgcs: dict[str, int],
+    record_pgcs: dict[int, int],
 ) -> None:
     _create_table(repo, table_name)
     record_ids = list(record_pgcs.keys())
@@ -48,7 +47,7 @@ def _register_with_pgcs(
     repo.upsert_pgc(dict(record_pgcs))
 
 
-def _pgc_for(pg_storage: PostgresTestStorage, record_id: str) -> int | None:
+def _pgc_for(pg_storage: PostgresTestStorage, record_id: int) -> int | None:
     row = pg_storage.storage.query_one(
         "SELECT pgc FROM layer0.records WHERE id = %s",
         params=[record_id],
@@ -64,9 +63,9 @@ def test_merge_multiple_sources_onto_target(
     target_pgc = 100
     source_a = 200
     source_b = 300
-    target_id = str(uuid.uuid4())
-    source_a_id = str(uuid.uuid4())
-    source_b_id = str(uuid.uuid4())
+    target_id = 1
+    source_a_id = 2
+    source_b_id = 3
     _register_with_pgcs(
         repo,
         "merge_multi",
@@ -110,11 +109,11 @@ def test_merge_batch_multiple_targets(
     pg_storage: PostgresTestStorage,
 ) -> None:
     records = {
-        str(uuid.uuid4()): 1000,
-        str(uuid.uuid4()): 1001,
-        str(uuid.uuid4()): 2000,
-        str(uuid.uuid4()): 2001,
-        str(uuid.uuid4()): 2002,
+        1: 1000,
+        2: 1001,
+        3: 2000,
+        4: 2001,
+        5: 2002,
     }
     _register_with_pgcs(repo, "merge_batch", records)
     ids = list(records.keys())

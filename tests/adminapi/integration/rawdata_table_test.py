@@ -70,10 +70,63 @@ def test_create_table_happy_case(manager: domain.TableUploadManager, pg_storage:
         ),
     )
 
-    rows = pg_storage.get_storage().query("SELECT ra, dec FROM rawdata.test_table ORDER BY ra")
+    rows = pg_storage.get_storage().query("SELECT __record_id, ra, dec FROM rawdata.test_table ORDER BY ra")
     data_df = pandas.DataFrame.from_records(rows)
     assert data_df["ra"].to_list() == [5.0, 5.5]
     assert data_df["dec"].to_list() == [-50, 88]
+    raw_ids = sorted(int(r["__record_id"]) for r in rows)
+    assert raw_ids == [1, 2]
+    record_ids = [int(r["id"]) for r in pg_storage.get_storage().query("SELECT id FROM layer0.records ORDER BY id")]
+    assert record_ids == raw_ids
+
+
+def test_add_data_deduplicates_across_batches_without_orphan_records(
+    manager: domain.TableUploadManager, pg_storage: PostgresTestStorage
+) -> None:
+    lib.returns(
+        manager.clients.ads.query_simple,
+        [
+            {
+                "bibcode": "2024arXiv240411942F",
+                "author": ["test"],
+                "pubdate": "2020-03-00",
+                "title": ["test"],
+            }
+        ],
+    )
+    manager.create_table(
+        adminapi.CreateTableRequest(
+            table_name="dedup_table",
+            columns=[
+                adminapi.ColumnDescription(name="ra", data_type=adminapi.DatatypeEnum["float"]),
+                adminapi.ColumnDescription(name="dec", data_type=adminapi.DatatypeEnum["float"]),
+            ],
+            bibcode="2024arXiv240411942F",
+            datatype=enums.DataType.REGULAR,
+            description="",
+        ),
+    )
+    manager.add_data(
+        adminapi.AddDataRequest(
+            table_name="dedup_table",
+            data=[{"ra": 1.0, "dec": 2.0}, {"ra": 3.0, "dec": 4.0}],
+        )
+    )
+    manager.add_data(
+        adminapi.AddDataRequest(
+            table_name="dedup_table",
+            data=[{"ra": 3.0, "dec": 4.0}, {"ra": 5.0, "dec": 6.0}],
+        )
+    )
+
+    raw_rows = pg_storage.get_storage().query("SELECT __record_id, ra FROM rawdata.dedup_table ORDER BY __record_id")
+    assert [r["ra"] for r in raw_rows] == [1.0, 3.0, 5.0]
+    raw_ids = [int(r["__record_id"]) for r in raw_rows]
+    record_ids = [int(r["id"]) for r in pg_storage.get_storage().query("SELECT id FROM layer0.records ORDER BY id")]
+    assert record_ids == raw_ids
+    records_resp = manager.get_records(adminapi.GetRecordsRequest(table_name="dedup_table", page=0, page_size=10))
+    assert [r.id for r in records_resp.records] == raw_ids
+    assert [r["id"] for r in records_resp.model_dump(mode="json")["records"]] == [f"rec_{rid}" for rid in raw_ids]
 
 
 def test_create_table_with_nulls(manager: domain.TableUploadManager, pg_storage: PostgresTestStorage) -> None:

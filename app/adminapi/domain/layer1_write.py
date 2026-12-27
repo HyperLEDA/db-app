@@ -36,7 +36,7 @@ def _evaluate_field(
     columns: Mapping[str, formula.Value],
     column_units: Mapping[str, str],
     rows: Sequence[Mapping[str, Any]],
-    ids: Sequence[str],
+    ids: Sequence[int],
 ) -> tuple[list[Any], spec.PreviewFieldError | None]:
     try:
         return formula.evaluate_field(field, source, expression, columns, column_units, rows, ids), None
@@ -133,6 +133,7 @@ class Layer1Writer:
             raise NotFoundError(entity_name="table", entity=request.table_name)
         column_units = {name: col.unit for name, col in raw_info.columns.items() if col.unit}
 
+        raw_columns = {name for name in raw_info.columns if not layer0.is_internal_column(name)}
         errors: list[spec.PreviewFieldError] = []
         parsed: dict[str, formula.Expression] = {}
         for name, source in expressions.items():
@@ -141,7 +142,7 @@ class Layer1Writer:
             except formula.ExpressionError as e:
                 errors.append(spec.PreviewFieldError(field=name, message=str(e)))
                 continue
-            missing = sorted(expression.referenced_columns - set(raw_info.columns))
+            missing = sorted(expression.referenced_columns - raw_columns)
             if missing:
                 errors.append(
                     spec.PreviewFieldError(
@@ -152,7 +153,7 @@ class Layer1Writer:
             parsed[name] = expression
 
         referenced = sorted(set().union(*(expr.referenced_columns for expr in parsed.values())))
-        fetch_columns = [name for name in referenced if name != layer0.INTERNAL_ID_COLUMN_NAME]
+        fetch_columns = [name for name in referenced if not layer0.is_internal_column(name)]
         row_filter = sql_row_filter.row_filter_clause(request.row_filter)
         eligible_count, total_count = self._repo.count_rawdata(request.table_name, row_filter)
         rows = self._repo.sample_rawdata(request.table_name, fetch_columns, request.limit, row_filter)
@@ -179,7 +180,7 @@ class Layer1Writer:
                 skipped_reason = f"null in {', '.join(nulls)}"
             preview_rows.append(
                 spec.PreviewRow(
-                    record_id=str(row[layer0.INTERNAL_ID_COLUMN_NAME]),
+                    record_id=int(row[layer0.INTERNAL_ID_COLUMN_NAME]),
                     inputs={column: _json_value(row.get(column)) for column in referenced},
                     outputs={}
                     if index is None

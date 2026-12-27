@@ -5,7 +5,7 @@ from app.specs import adminapi as spec
 
 
 def _row(
-    rid: str,
+    rid: int,
     ra: float,
     dec: float,
     *,
@@ -40,8 +40,8 @@ def test_select_crossmatch_params_require_channel() -> None:
 
 def test_select_inputs_unions_channels() -> None:
     inputs = [
-        _row("a", 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[200], claimed_pgc=300),
-        _row("b", 180.0, 0.0),
+        _row(1, 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[200], claimed_pgc=300),
+        _row(2, 180.0, 0.0),
     ]
     selected = {
         item.record_id: item
@@ -54,12 +54,12 @@ def test_select_inputs_unions_channels() -> None:
             layer2_pgcs=lambda pgcs: set(pgcs),
         )
     }
-    assert selected["a"].candidates == [100, 200, 300]
-    assert selected["b"].candidates == []
+    assert selected[1].candidates == [100, 200, 300]
+    assert selected[2].candidates == []
 
 
 def test_select_inputs_respects_channel_flags() -> None:
-    inputs = [_row("a", 10.0, 20.0, pgcs=[100], same_name_pgcs=[200], claimed_pgc=300)]
+    inputs = [_row(1, 10.0, 20.0, pgcs=[100], same_name_pgcs=[200], claimed_pgc=300)]
     coords_only = select_inputs(
         inputs,
         use_coordinates=True,

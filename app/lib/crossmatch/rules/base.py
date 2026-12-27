@@ -16,7 +16,7 @@ class RuleDep(Enum):
 class PairBatch:
     def __init__(
         self,
-        record_ids: NDArray[np.str_],
+        record_ids: NDArray[np.int64],
         candidate_pgcs: NDArray[np.int64],
         *,
         distance_arcsec: NDArray[np.float64] | None = None,

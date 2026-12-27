@@ -1,5 +1,7 @@
 from psycopg import sql
 
+from app.lib.storage import rawdata
+
 # Below this many records, index lookups per record are cheaper than hash joins over whole tables.
 BULK_THRESHOLD = 20_000
 
@@ -161,8 +163,9 @@ _INPUT = """
 
 
 def _raw(table_name: str) -> tuple[sql.Composed, sql.Identifier]:
-    return sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(table_name)), sql.Identifier(
-        "hyperleda_internal_id"
+    return (
+        sql.SQL("{}.{}").format(sql.Identifier(rawdata.RAWDATA_SCHEMA), sql.Identifier(table_name)),
+        sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
     )
 
 
@@ -185,7 +188,7 @@ def table_records(table_name: str, row_filter: sql.Composable | None, pgc_column
 
 def id_records(table_name: str, pgc_column: str | None) -> sql.Composed:
     raw, id_col = _raw(table_name)
-    return sql.SQL("SELECT r.id, {claimed} AS claimed_pgc FROM unnest(%(ids)s::text[]) AS r(id) {raw_join}").format(
+    return sql.SQL("SELECT r.id, {claimed} AS claimed_pgc FROM unnest(%(ids)s::bigint[]) AS r(id) {raw_join}").format(
         claimed=_claimed(pgc_column),
         raw_join=sql.SQL("JOIN {} raw ON raw.{} = r.id").format(raw, id_col) if pgc_column else sql.SQL(""),
     )

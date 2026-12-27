@@ -11,7 +11,7 @@ from app.lib.crossmatch.submit import (
     _prewarm,
     drop_submit_plan,
 )
-from app.lib.storage import postgres, sql_row_filter
+from app.lib.storage import postgres, rawdata, sql_row_filter
 
 Outcome = Literal["new", "existing"]
 
@@ -24,7 +24,7 @@ class SubmitManualSelection:
 
 @dataclass(frozen=True)
 class SubmitManualDecision:
-    record_id: str
+    record_id: int
     outcome: Outcome
     pgc: int | None
 
@@ -44,14 +44,14 @@ def eligible_records_query(table_id: int, selection: SubmitManualSelection) -> s
     ]
     if selection.row_filter is not None:
         raw_join = sql.SQL("JOIN {raw} raw ON raw.{id_col} = r.id").format(
-            raw=sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(selection.table_name)),
-            id_col=sql.Identifier("hyperleda_internal_id"),
+            raw=sql.SQL("{}.{}").format(sql.Identifier(rawdata.RAWDATA_SCHEMA), sql.Identifier(selection.table_name)),
+            id_col=sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
         )
         predicates.append(selection.row_filter)
     return sql.SQL(
         """
         SELECT
-            r.id::text AS record_id,
+            r.id AS record_id,
             r.ctid AS rid,
             (array_agg(ch.pgc))[1] AS pgc
         FROM layer0.records r
@@ -110,7 +110,7 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
         CREATE TEMP TABLE submit_plan (
             n bigint PRIMARY KEY,
             rid tid NOT NULL,
-            record_id text NOT NULL,
+            record_id bigint NOT NULL,
             pgc int NULL
         )
         """
@@ -131,11 +131,11 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
         WHERE p.pgc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM common.pgc g WHERE g.id = p.pgc)
         """
     )
-    missing = storage.query(sql.SQL("SELECT p.record_id::text AS record_id {frm} LIMIT 101").format(frm=missing_from))
+    missing = storage.query(sql.SQL("SELECT p.record_id AS record_id {frm} LIMIT 101").format(frm=missing_from))
     if missing:
         count_row = storage.query_one(sql.SQL("SELECT COUNT(*)::int AS cnt {frm}").format(frm=missing_from))
         raise AssignRecordPgcsPreconditionError(
-            sample=[row["record_id"] for row in missing[:100]],
+            sample=[int(row["record_id"]) for row in missing[:100]],
             count=int(count_row["cnt"]),
         )
     storage.exec("ANALYZE submit_plan")
@@ -158,15 +158,15 @@ def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, st
 def _decision(row: dict[str, Any]) -> SubmitManualDecision:
     pgc = None if row["pgc"] is None else int(row["pgc"])
     outcome: Outcome = "new" if pgc is None else "existing"
-    return SubmitManualDecision(record_id=str(row["record_id"]), outcome=outcome, pgc=pgc)
+    return SubmitManualDecision(record_id=int(row["record_id"]), outcome=outcome, pgc=pgc)
 
 
-def _load_designations(storage: postgres.PgStorage, record_ids: Sequence[str]) -> dict[str, str]:
+def _load_designations(storage: postgres.PgStorage, record_ids: Sequence[int]) -> dict[int, str]:
     if not record_ids:
         return {}
     rows = storage.query(
         """
-        SELECT r.id::text AS record_id, d.design AS designation
+        SELECT r.id AS record_id, d.design AS designation
         FROM layer0.records r
         LEFT JOIN LATERAL (
             SELECT design FROM designation.data WHERE record_id = r.id LIMIT 1
@@ -176,7 +176,7 @@ def _load_designations(storage: postgres.PgStorage, record_ids: Sequence[str]) -
         params=[list(record_ids)],
         read_only=True,
     )
-    return {str(row["record_id"]): str(row["designation"]) for row in rows if row["designation"] is not None}
+    return {int(row["record_id"]): str(row["designation"]) for row in rows if row["designation"] is not None}
 
 
 __all__ = [

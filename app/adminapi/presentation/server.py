@@ -383,7 +383,7 @@ At least one status block must be present.
 ```json
 {
   "statuses": {
-    "new": { "record_ids": ["uuid-1", "uuid-2"] }
+    "new": { "record_ids": ["rec_1", "rec_2"] }
   }
 }
 ```
@@ -392,10 +392,10 @@ At least one status block must be present.
 ```json
 {
   "statuses": {
-    "new": { "record_ids": ["uuid-1", "uuid-2"] },
-    "existing": { "record_ids": ["uuid-3"], "pgcs": [42] },
+    "new": { "record_ids": ["rec_1", "rec_2"] },
+    "existing": { "record_ids": ["rec_3"], "pgcs": [42] },
     "collided": {
-      "record_ids": ["uuid-4"],
+      "record_ids": ["rec_4"],
       "possible_matches": [[40, 41, 42]],
       "triage_statuses": ["resolved"]
     }
@@ -451,7 +451,7 @@ For every column that has unit metadata in the database, the request must includ
   "catalog": "designation",
   "columns": ["design"],
   "units": {},
-  "ids": ["uuid-1", "uuid-2"],
+  "ids": ["rec_1", "rec_2"],
   "data": [["NGC 1234"], ["NGC 5678"]]
 }
 ```
@@ -462,7 +462,7 @@ For every column that has unit metadata in the database, the request must includ
   "catalog": "icrs",
   "columns": ["ra", "dec", "e_ra", "e_dec"],
   "units": {"ra": "deg", "dec": "deg", "e_ra": "deg", "e_dec": "deg"},
-  "ids": ["uuid-1"],
+  "ids": ["rec_1"],
   "data": [[100.0, 20.0, 0.5, 0.5]]
 }
 ```

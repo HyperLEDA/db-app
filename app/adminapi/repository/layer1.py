@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 
 import structlog
@@ -37,7 +38,7 @@ class Layer1Repository(postgres.TransactionalPGRepository):
         self,
         table: str,
         columns: list[str],
-        ids: list[str],
+        ids: Sequence[int],
         data: list[list[Any]],
         conflict_keys: list[str] | None = None,
     ) -> None:
@@ -48,7 +49,7 @@ class Layer1Repository(postgres.TransactionalPGRepository):
         self,
         table: str,
         columns: list[str],
-        ids: list[str],
+        ids: Sequence[int],
         data: list[list[Any]],
         conflict_keys: list[str] | None = None,
     ) -> None:
@@ -70,24 +71,24 @@ class Layer1Repository(postgres.TransactionalPGRepository):
         except _Rollback:
             return
 
-    def get_designation_records(self, record_ids: list[str]) -> list[model.DesignationRecord | None]:
+    def get_designation_records(self, record_ids: Sequence[int]) -> list[model.DesignationRecord | None]:
         if not record_ids:
             return []
         rows = self._storage.query(
             "SELECT record_id, design FROM designation.data WHERE record_id = ANY(%s)",
-            params=[record_ids],
+            params=[list(record_ids)],
         )
-        by_id = {r["record_id"]: model.DesignationRecord(design=r["design"]) for r in rows}
+        by_id = {int(r["record_id"]): model.DesignationRecord(design=r["design"]) for r in rows}
         return [by_id.get(rid) for rid in record_ids]
 
-    def get_icrs_records(self, record_ids: list[str]) -> list[model.ICRSRecord | None]:
+    def get_icrs_records(self, record_ids: Sequence[int]) -> list[model.ICRSRecord | None]:
         if not record_ids:
             return []
         rows = self._storage.query(
             "SELECT record_id, ra, e_ra, dec, e_dec FROM icrs.data WHERE record_id = ANY(%s)",
-            params=[record_ids],
+            params=[list(record_ids)],
         )
-        by_id: dict[str, model.ICRSRecord] = {}
+        by_id: dict[int, model.ICRSRecord] = {}
         for row in rows:
             ra = _as_float(row["ra"])
             e_ra = _as_float(row["e_ra"])
@@ -95,19 +96,19 @@ class Layer1Repository(postgres.TransactionalPGRepository):
             e_dec = _as_float(row["e_dec"])
             if ra is None or e_ra is None or dec is None or e_dec is None:
                 continue
-            by_id[row["record_id"]] = model.ICRSRecord(ra=ra, e_ra=e_ra, dec=dec, e_dec=e_dec)
+            by_id[int(row["record_id"])] = model.ICRSRecord(ra=ra, e_ra=e_ra, dec=dec, e_dec=e_dec)
         return [by_id.get(rid) for rid in record_ids]
 
-    def get_redshift_records(self, record_ids: list[str]) -> list[model.RedshiftRecord | None]:
+    def get_redshift_records(self, record_ids: Sequence[int]) -> list[model.RedshiftRecord | None]:
         if not record_ids:
             return []
         rows = self._storage.query(
             "SELECT record_id, cz, e_cz FROM cz.data WHERE record_id = ANY(%s)",
-            params=[record_ids],
+            params=[list(record_ids)],
         )
         units = self.get_column_units(layer1.Catalog.REDSHIFT)
         default_e_cz = float(DEFAULT_E_CZ.to_value(u.Unit(units["e_cz"])))
-        by_id: dict[str, model.RedshiftRecord] = {}
+        by_id: dict[int, model.RedshiftRecord] = {}
         for row in rows:
             cz = _as_float(row["cz"])
             if cz is None:
@@ -115,15 +116,15 @@ class Layer1Repository(postgres.TransactionalPGRepository):
             e_cz = default_e_cz if row["e_cz"] is None else _as_float(row["e_cz"])
             if e_cz is None:
                 continue
-            by_id[row["record_id"]] = model.RedshiftRecord(cz=cz, e_cz=e_cz)
+            by_id[int(row["record_id"])] = model.RedshiftRecord(cz=cz, e_cz=e_cz)
         return [by_id.get(rid) for rid in record_ids]
 
-    def get_nature_records(self, record_ids: list[str]) -> list[model.NatureRecord | None]:
+    def get_nature_records(self, record_ids: Sequence[int]) -> list[model.NatureRecord | None]:
         if not record_ids:
             return []
         rows = self._storage.query(
             "SELECT record_id, type_name FROM nature.data WHERE record_id = ANY(%s)",
-            params=[record_ids],
+            params=[list(record_ids)],
         )
-        by_id = {r["record_id"]: model.NatureRecord(type_name=r["type_name"]) for r in rows}
+        by_id = {int(r["record_id"]): model.NatureRecord(type_name=r["type_name"]) for r in rows}
         return [by_id.get(rid) for rid in record_ids]

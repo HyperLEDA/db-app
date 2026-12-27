@@ -58,7 +58,7 @@ class CrossmatchResult:
 
 @dataclass
 class MatchedRecord:
-    record_id: str
+    record_id: int
     result: CrossmatchResult
     designation: str | None
     ra: float | None

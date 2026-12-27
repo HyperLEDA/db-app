@@ -59,8 +59,8 @@ def test_sample_rawdata_small_table(repo: repository.Repository, raw_table: str)
     rows = repo.sample_rawdata(raw_table, ["ra", "dec"], 5)
 
     assert len(rows) == 5
-    assert all(set(row) == {"hyperleda_internal_id", "ra", "dec"} for row in rows)
-    assert len({row["hyperleda_internal_id"] for row in rows}) == 5
+    assert all(set(row) == {"__record_id", "ra", "dec"} for row in rows)
+    assert len({row["__record_id"] for row in rows}) == 5
 
 
 def test_sample_rawdata_tablesample(
@@ -72,7 +72,7 @@ def test_sample_rawdata_tablesample(
     rows = repo.sample_rawdata(raw_table, ["ra", "type"], 5)
 
     assert len(rows) == 5
-    assert all(set(row) == {"hyperleda_internal_id", "ra", "type"} for row in rows)
+    assert all(set(row) == {"__record_id", "ra", "type"} for row in rows)
 
 
 def test_sample_crossmatch_records_filtered_tablesample(
@@ -86,7 +86,7 @@ def test_sample_crossmatch_records_filtered_tablesample(
 
     assert total == ROW_COUNT and len(ids) == 5 and 0 < eligible <= ROW_COUNT
     rows = pg_storage.get_storage().query(
-        f'SELECT dec FROM rawdata."{raw_table}" WHERE hyperleda_internal_id = ANY(%s)', params=[ids]
+        f'SELECT dec FROM rawdata."{raw_table}" WHERE __record_id = ANY(%s)', params=[ids]
     )
     assert len(rows) == 5 and all(row["dec"] is not None for row in rows)
 

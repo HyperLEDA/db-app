@@ -1,5 +1,5 @@
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import structlog
@@ -15,17 +15,17 @@ from tests.lib.postgres import PostgresTestStorage
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
 
 
-def _pgc(storage: postgres.PgStorage, record_id: str) -> int | None:
+def _pgc(storage: postgres.PgStorage, record_id: int) -> int | None:
     return storage.query_one("SELECT pgc FROM layer0.records WHERE id = %s", params=[record_id])["pgc"]
 
 
 def test_submit_crossmatch_assigns_pgcs(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
     storage = pg_storage.storage
     table_name = "submit_task"
-    new_id = str(uuid4())
-    existing_id = str(uuid4())
-    pending_existing_id = str(uuid4())
-    collided_id = str(uuid4())
+    new_id = 1
+    existing_id = 2
+    pending_existing_id = 3
+    collided_id = 4
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
     layer_seed.register_records(storage, table_name, [new_id, existing_id, pending_existing_id, collided_id])
@@ -76,9 +76,9 @@ def test_submit_crossmatch_requires_parameters(
 ) -> None:
     storage = pg_storage.storage
     table_name = "submit_task_params"
-    new_id = str(uuid4())
-    matched_id = str(uuid4())
-    weak_id = str(uuid4())
+    new_id = 1
+    matched_id = 2
+    weak_id = 3
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
     layer_seed.register_records(storage, table_name, [new_id, matched_id, weak_id])

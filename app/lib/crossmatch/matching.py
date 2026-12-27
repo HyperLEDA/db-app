@@ -56,9 +56,9 @@ def candidate_pgcs(candidates: Sequence[int | tuple[int, ParameterMatches]]) -> 
 
 
 def results_to_rows(
-    results: Sequence[tuple[str, CrossmatchResult]],
-) -> list[tuple[str, enums.RecordTriageStatus, list[int] | list[tuple[int, ParameterMatches]]]]:
-    rows: list[tuple[str, enums.RecordTriageStatus, list[int] | list[tuple[int, ParameterMatches]]]] = []
+    results: Sequence[tuple[int, CrossmatchResult]],
+) -> list[tuple[int, enums.RecordTriageStatus, list[int] | list[tuple[int, ParameterMatches]]]]:
+    rows: list[tuple[int, enums.RecordTriageStatus, list[int] | list[tuple[int, ParameterMatches]]]] = []
     for record_id, result in results:
         triage = enums.RecordTriageStatus(result.triage_status.value)
         candidates = _row_candidates(result)
@@ -104,9 +104,9 @@ def _candidates(row: Mapping[str, Any]) -> list[tuple[Any, ...]]:
     ]
 
 
-def group_inputs(inputs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+def group_inputs(inputs: Sequence[Mapping[str, Any]]) -> dict[int, dict[str, Any]]:
     return {
-        str(row["id"]): {
+        int(row["id"]): {
             "new_ra": row["ra"],
             "new_dec": row["dec"],
             "new_design": row["design"],
@@ -119,10 +119,10 @@ def group_inputs(inputs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any
 
 
 def resolve_batch(
-    by_record: Mapping[str, Mapping[str, Any]],
-    record_pgc_by_id: Mapping[str, int | None],
+    by_record: Mapping[int, Mapping[str, Any]],
+    record_pgc_by_id: Mapping[int, int | None],
     existing_pgcs: set[int],
-    same_name_pgcs_by_record: Mapping[str, list[int]],
+    same_name_pgcs_by_record: Mapping[int, list[int]],
     resolver: Resolver,
 ) -> list[MatchedRecord]:
     matched: list[MatchedRecord] = []
@@ -177,15 +177,15 @@ def resolve_inputs(
     layer2_pgcs: Callable[[list[int]], set[int]],
 ) -> list[MatchedRecord]:
     record_pgc_by_id = (
-        {str(row["id"]): int(row["claimed_pgc"]) if row["claimed_pgc"] is not None else None for row in inputs}
+        {int(row["id"]): int(row["claimed_pgc"]) if row["claimed_pgc"] is not None else None for row in inputs}
         if resolver.pgc_column is not None
         else {}
     )
     claimed = {pgc for pgc in record_pgc_by_id.values() if pgc is not None}
-    same_name_pgcs_by_record: dict[str, set[int]] = defaultdict(set)
+    same_name_pgcs_by_record: dict[int, set[int]] = defaultdict(set)
     for row in inputs:
         for pgc in row["same_name_pgcs"] or []:
-            same_name_pgcs_by_record[str(row["id"])].add(int(pgc))
+            same_name_pgcs_by_record[int(row["id"])].add(int(pgc))
     return resolve_batch(
         group_inputs(inputs),
         record_pgc_by_id,

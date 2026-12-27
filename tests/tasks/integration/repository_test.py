@@ -50,8 +50,8 @@ def _get_table(storage: postgres.PgStorage, table_name: str) -> int:
 def _insert_nature_data(
     storage: postgres.PgStorage,
     table_name: str,
-    record_ids: list[str],
-    pgcs: dict[str, int],
+    record_ids: list[int],
+    pgcs: dict[int, int],
     rows: list[list[str]],
 ) -> None:
     _get_table(storage, table_name)
@@ -111,14 +111,14 @@ def test_get_orphaned_pgcs_returns_empty_when_layer1_present(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "t1")
-    layer_seed.register_records(storage, "t1", ["r1"])
+    layer_seed.register_records(storage, "t1", [1])
     layer_seed.register_pgcs(storage, [100])
-    layer_seed.upsert_pgc(storage, {"r1": 100})
+    layer_seed.upsert_pgc(storage, {1: 100})
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["r1"],
+        [1],
         [["x"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -134,14 +134,14 @@ def test_get_orphaned_pgcs_returns_only_pgcs_without_layer1_data(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "t1")
-    layer_seed.register_records(storage, "t1", ["r1"])
+    layer_seed.register_records(storage, "t1", [1])
     layer_seed.register_pgcs(storage, [100, 200])
-    layer_seed.upsert_pgc(storage, {"r1": 100})
+    layer_seed.upsert_pgc(storage, {1: 100})
     layer_seed.save_structured_data(
         storage,
         "designation.data",
         ["design"],
-        ["r1"],
+        [1],
         [["linked"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -164,16 +164,16 @@ def test_get_orphaned_pgcs_multi_source_only_when_all_sources_empty(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "desig")
-    layer_seed.register_records(storage, "desig", ["r2", "r4d"])
+    layer_seed.register_records(storage, "desig", [2, 4])
     _get_table(storage, "nat")
-    layer_seed.register_records(storage, "nat", ["r3", "r4n"])
+    layer_seed.register_records(storage, "nat", [3, 5])
     layer_seed.register_pgcs(storage, [1, 2, 3, 4])
-    layer_seed.upsert_pgc(storage, {"r2": 2, "r3": 3, "r4d": 4, "r4n": 4})
+    layer_seed.upsert_pgc(storage, {2: 2, 3: 3, 4: 4, 5: 4})
     layer_seed.save_structured_data(
         storage,
         layer1.DesignationCatalogObject.layer1_table(),
         ["design"],
-        ["r2", "r4d"],
+        [2, 4],
         [["only-designation"], ["both"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -181,7 +181,7 @@ def test_get_orphaned_pgcs_multi_source_only_when_all_sources_empty(
         storage,
         layer1.NatureCatalogObject.layer1_table(),
         ["type_name"],
-        ["r3", "r4n"],
+        [3, 5],
         [["G"], ["G"]],
     )
     _save_layer2_data(
@@ -221,9 +221,9 @@ def test_get_new_nature_records_returns_empty_when_no_nature_data(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "empty_table")
-    layer_seed.register_records(storage, "empty_table", ["r1"])
+    layer_seed.register_records(storage, "empty_table", [1])
     layer_seed.register_pgcs(storage, [100])
-    layer_seed.upsert_pgc(storage, {"r1": 100})
+    layer_seed.upsert_pgc(storage, {1: 100})
 
     result = repo.get_new_nature_records(datetime.datetime.fromtimestamp(0, tz=datetime.UTC), 10, 0)
     assert len(result) == 0
@@ -236,8 +236,8 @@ def test_get_new_nature_records_returns_all_when_dt_is_epoch(
     _insert_nature_data(
         storage,
         "t1",
-        ["rec1", "rec2"],
-        {"rec1": 1001, "rec2": 1002},
+        [1, 2],
+        {1: 1001, 2: 1002},
         [["G"], ["QSO"]],
     )
 
@@ -256,8 +256,8 @@ def test_get_new_nature_records_returns_empty_when_dt_is_in_future(
     _insert_nature_data(
         storage,
         "t1",
-        ["rec1"],
-        {"rec1": 1001},
+        [1],
+        {1: 1001},
         [["G"]],
     )
 
@@ -274,8 +274,8 @@ def test_get_new_nature_records_respects_limit_and_offset_by_pgc(
     _insert_nature_data(
         storage,
         "t1",
-        ["r1", "r2", "r3"],
-        {"r1": 10, "r2": 20, "r3": 30},
+        [1, 2, 3],
+        {1: 10, 2: 20, 3: 30},
         [["G"], ["*"], ["?"]],
     )
     dt = datetime.datetime.fromtimestamp(0, tz=datetime.UTC)
@@ -302,8 +302,8 @@ def test_get_new_nature_records_returns_all_records_for_same_pgc_in_one_batch(
     _insert_nature_data(
         storage,
         "t1",
-        ["r1", "r2"],
-        {"r1": 99, "r2": 99},
+        [1, 2],
+        {1: 99, 2: 99},
         [["G"], ["*"]],
     )
 
@@ -319,7 +319,7 @@ def test_save_structured_data_logs_pgc_change(
     storage: postgres.PgStorage,
     pg_storage: PostgresTestStorage,
 ) -> None:
-    _insert_nature_data(storage, "t_bump", ["rec1"], {"rec1": 5001}, [["G"]])
+    _insert_nature_data(storage, "t_bump", [1], {1: 5001}, [["G"]])
     old_dt = datetime.datetime(2000, 1, 1, tzinfo=datetime.UTC)
     pg_storage.storage.exec("UPDATE common.pgc_changes SET changed_at = %s", params=[old_dt])
 
@@ -327,7 +327,7 @@ def test_save_structured_data_logs_pgc_change(
         storage,
         layer1.NatureCatalogObject.layer1_table(),
         ["type_name"],
-        ["rec1"],
+        [1],
         [["QSO"]],
     )
 
@@ -346,17 +346,17 @@ def test_tasks_save_structured_data_skips_change_tracking(
     repo: repository.Repository,
     storage: postgres.PgStorage,
 ) -> None:
-    _insert_nature_data(storage, "t_task_save", ["tr1"], {"tr1": 6001}, [["G"]])
+    _insert_nature_data(storage, "t_task_save", [1], {1: 6001}, [["G"]])
     storage.exec("DELETE FROM common.pgc_changes")
     old_dt = datetime.datetime(2000, 1, 1, tzinfo=datetime.UTC)
     storage.exec("UPDATE layer0.tables SET modification_dt = %s WHERE table_name = 't_task_save'", params=[old_dt])
 
-    repo.save_structured_data(layer1.Catalog.NATURE, ["type_name"], ["tr1"], [["QSO"]])
+    repo.save_structured_data(layer1.Catalog.NATURE, ["type_name"], [1], [["QSO"]])
 
     row = storage.query_one("SELECT modification_dt FROM layer0.tables WHERE table_name = 't_task_save'")
     assert row["modification_dt"].replace(tzinfo=datetime.UTC) == old_dt
     assert storage.query("SELECT pgc FROM common.pgc_changes") == []
-    saved = storage.query("SELECT type_name FROM nature.data WHERE record_id = 'tr1'")
+    saved = storage.query("SELECT type_name FROM nature.data WHERE record_id = %s", params=[1])
     assert [r["type_name"] for r in saved] == ["QSO"]
 
 
@@ -364,8 +364,8 @@ def test_touch_table_bumps_modification_dt_and_logs_non_null_pgcs(
     repo: repository.Repository,
     storage: postgres.PgStorage,
 ) -> None:
-    _insert_nature_data(storage, "t_touch_pgcs", ["tp1", "tp2"], {"tp1": 7001, "tp2": 7002}, [["G"], ["G"]])
-    layer_seed.register_records(storage, "t_touch_pgcs", ["tp3"])
+    _insert_nature_data(storage, "t_touch_pgcs", [1, 2], {1: 7001, 2: 7002}, [["G"], ["G"]])
+    layer_seed.register_records(storage, "t_touch_pgcs", [3])
     storage.exec("DELETE FROM common.pgc_changes")
     old_dt = datetime.datetime(2000, 1, 1, tzinfo=datetime.UTC)
     storage.exec("UPDATE layer0.tables SET modification_dt = %s WHERE table_name = 't_touch_pgcs'", params=[old_dt])
@@ -379,7 +379,7 @@ def test_touch_table_bumps_modification_dt_and_logs_non_null_pgcs(
 
 
 def _seed_nature_pgcs(storage: postgres.PgStorage, table_name: str, pgcs: list[int]) -> None:
-    record_ids = [f"{table_name}-{pgc}" for pgc in pgcs]
+    record_ids = list(pgcs)
     _insert_nature_data(storage, table_name, record_ids, dict(zip(record_ids, pgcs, strict=True)), [["G"]] * len(pgcs))
     storage.exec("DELETE FROM common.pgc_changes")
 
@@ -456,14 +456,14 @@ def test_iter_new_photometry_batches_small_and_bulk_modes(
 ) -> None:
     monkeypatch.setattr("app.tasks.repository.repository.BULK_NEW_RECORDS_PGC_THRESHOLD", bulk_threshold)
     _get_table(storage, "phot_batches")
-    layer_seed.register_records(storage, "phot_batches", ["r10a", "r10b", "r15_empty", "r20", "r30"])
+    layer_seed.register_records(storage, "phot_batches", [1, 2, 3, 4, 5])
     layer_seed.register_pgcs(storage, [10, 15, 20, 30])
-    layer_seed.upsert_pgc(storage, {"r10a": 10, "r10b": 10, "r15_empty": 15, "r20": 20, "r30": 30})
+    layer_seed.upsert_pgc(storage, {1: 10, 2: 10, 3: 15, 4: 20, 5: 30})
     layer_seed.save_structured_data(
         storage,
         layer1.PhotometryTotalCatalogObject.layer1_table(),
         ["band", "mag", "e_mag", "method"],
-        ["r10a", "r10b", "r20", "r30"],
+        [1, 2, 4, 5],
         [
             ["V", 12.0, 0.1, "psf"],
             ["B", 13.0, 0.3, "model"],
@@ -506,14 +506,14 @@ def test_get_orphaned_pgcs_deduplicates_multi_band_photometry_rows(
     storage: postgres.PgStorage,
 ) -> None:
     _get_table(storage, "phot_orphan")
-    layer_seed.register_records(storage, "phot_orphan", ["r_linked"])
+    layer_seed.register_records(storage, "phot_orphan", [1])
     layer_seed.register_pgcs(storage, [100, 200])
-    layer_seed.upsert_pgc(storage, {"r_linked": 100})
+    layer_seed.upsert_pgc(storage, {1: 100})
     layer_seed.save_structured_data(
         storage,
         layer1.PhotometryTotalCatalogObject.layer1_table(),
         ["band", "mag", "e_mag", "method"],
-        ["r_linked"],
+        [1],
         [["V", 12.0, 0.1, "psf"]],
         conflict_keys=layer1.PhotometryTotalCatalogObject.layer1_primary_keys(),
     )

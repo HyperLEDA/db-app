@@ -1039,7 +1039,7 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         table_name: str,
         columns: Sequence[str],
-        after_id: str,
+        after_id: int,
         limit: int,
         row_filter: sql.Composable,
     ) -> list[dict[str, Any]]:
@@ -1072,7 +1072,7 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         catalog: layer1.Catalog,
         columns: Sequence[str],
-        ids: Sequence[str],
+        ids: Sequence[int],
         data: list[list[Any]],
         *,
         skip_foreign_keys: bool = False,
@@ -1295,9 +1295,7 @@ class Repository(postgres.TransactionalPGRepository):
 
     def get_column_progress(self, table_name: str) -> dict[str, table_statistics.ColumnProgress]:
         meta = self.get_table_metadata(layer0.RAWDATA_SCHEMA, table_name)
-        columns = [
-            (name, info.data_type) for name, info in meta.columns.items() if name != layer0.INTERNAL_ID_COLUMN_NAME
-        ]
+        columns = [(name, info.data_type) for name, info in meta.columns.items() if not layer0.is_internal_column(name)]
         if not columns:
             return {}
 
@@ -1561,8 +1559,8 @@ class Repository(postgres.TransactionalPGRepository):
     def write_submit_crossmatch_v2_batch(
         self,
         table_id: int,
-        new_ids: Sequence[str],
-        existing_pairs: Sequence[tuple[str, int]],
+        new_ids: Sequence[int],
+        existing_pairs: Sequence[tuple[int, int]],
     ) -> tuple[int, int]:
         if not new_ids and not existing_pairs:
             return 0, 0
@@ -1601,7 +1599,7 @@ class Repository(postgres.TransactionalPGRepository):
     def set_crossmatch_results(
         self,
         table_id: int,
-        rows: Sequence[tuple[str, enums.RecordTriageStatus, Sequence[int | tuple[int, ParameterMatches]]]],
+        rows: Sequence[tuple[int, enums.RecordTriageStatus, Sequence[int | tuple[int, ParameterMatches]]]],
     ) -> None:
         if not rows:
             return
@@ -1609,7 +1607,7 @@ class Repository(postgres.TransactionalPGRepository):
             crossmatch_data.write_crossmatch_rows(self._storage, rows)
             layer0.touch_tables(self._storage, [table_id])
 
-    def set_crossmatch_candidates(self, table_id: int, rows: Sequence[tuple[str, Sequence[int]]]) -> None:
+    def set_crossmatch_candidates(self, table_id: int, rows: Sequence[tuple[int, Sequence[int]]]) -> None:
         if not rows:
             return
         with self.with_tx():

@@ -32,8 +32,8 @@ _PREVIEW_V2_ROW_LIMIT = 20
 
 
 def _append_crossmatch_rows(
-    rows: list[tuple[str, enums.RecordTriageStatus, list[int]]],
-    record_ids: list[str],
+    rows: list[tuple[int, enums.RecordTriageStatus, list[int]]],
+    record_ids: list[int],
     triage_statuses: list[enums.RecordTriageStatus | None],
     default_triage: enums.RecordTriageStatus,
     candidates_for_index: Callable[[int], list[int]],
@@ -60,7 +60,7 @@ def _preview_row(item: MatchedRecord, candidates: list[int]) -> spec.PreviewCros
     )
 
 
-def _statistics(matched: list[MatchedRecord], written: dict[str, list[int]]) -> list[spec.PreviewCrossmatchStat]:
+def _statistics(matched: list[MatchedRecord], written: dict[int, list[int]]) -> list[spec.PreviewCrossmatchStat]:
     grouped: dict[tuple, list[MatchedRecord]] = defaultdict(list)
     for item in matched:
         grouped[distribution_key(item.result)].append(item)
@@ -392,7 +392,7 @@ class CrossmatchManager:
         )
 
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
-        rows: list[tuple[str, enums.RecordTriageStatus, list[int]]] = []
+        rows: list[tuple[int, enums.RecordTriageStatus, list[int]]] = []
         payload = r.statuses
         if payload.new is not None:
             _append_crossmatch_rows(
@@ -439,7 +439,7 @@ class CrossmatchManager:
         except repository.AssignRecordPgcsPreconditionError as e:
             raise ConflictError(
                 f"{e.count} records cannot be assigned a PGC (missing crossmatch or multiple candidates)",
-                sample_record_ids=e.sample,
+                sample_record_ids=[spec.format_record_id(rid) for rid in e.sample],
                 count=e.count,
             ) from e
         return spec.AssignRecordPgcsResponse()

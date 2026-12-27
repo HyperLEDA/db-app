@@ -8,7 +8,7 @@ from app.specs import adminapi
 
 
 def _row(
-    rid: str,
+    rid: int,
     ra: float,
     dec: float,
     *,
@@ -33,11 +33,11 @@ def _row(
 
 def test_preview_select_crossmatch_candidate_stats() -> None:
     repo = mock.Mock()
-    repo.sample_crossmatch_records.return_value = (["near", "far", "hit"], 8, 8)
+    repo.sample_crossmatch_records.return_value = ([1, 2, 3], 8, 8)
     repo.fetch_select_crossmatch_inputs.return_value = [
-        _row("near", 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[100]),
-        _row("far", 180.0, 0.0),
-        _row("hit", 11.0, 21.0, pgcs=[200, 201]),
+        _row(1, 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[100]),
+        _row(2, 180.0, 0.0),
+        _row(3, 11.0, 21.0, pgcs=[200, 201]),
     ]
     repo.layer2_pgcs.return_value = set()
     response = CrossmatchManager(repo).preview_v2(
@@ -47,12 +47,12 @@ def test_preview_select_crossmatch_candidate_stats() -> None:
     by_count = {stat.candidate_count: stat.percent for stat in response.candidate_count_stats}
     assert by_count == {0: 33.3, 1: 33.3, 2: 33.3}
     by_id = {row.record_id: row for row in response.rows}
-    assert [c.pgc for c in by_id["near"].candidates] == [100]
-    assert by_id["near"].candidates[0].distance_arcsec is not None
-    assert by_id["far"].candidates == []
-    assert {c.pgc for c in by_id["hit"].candidates} == {200, 201}
+    assert [c.pgc for c in by_id[1].candidates] == [100]
+    assert by_id[1].candidates[0].distance_arcsec is not None
+    assert by_id[2].candidates == []
+    assert {c.pgc for c in by_id[3].candidates} == {200, 201}
     repo.fetch_select_crossmatch_inputs.assert_called_once_with(
-        "raw", ["near", "far", "hit"], None, 30 / 3600, use_coordinates=True, use_names=False
+        "raw", [1, 2, 3], None, 30 / 3600, use_coordinates=True, use_names=False
     )
 
 

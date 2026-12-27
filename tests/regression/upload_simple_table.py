@@ -391,6 +391,7 @@ def check_records(session: requests.Session, table_name: str, expected_count: in
     records = get_records(session, table_name, expected_count * 2)
     assert len(records) == expected_count, f"Expected {expected_count} records, got {len(records)}"
     for record in records:
+        assert isinstance(record["id"], str) and record["id"].startswith("rec_")
         _assert_record_catalogs(record)
 
 

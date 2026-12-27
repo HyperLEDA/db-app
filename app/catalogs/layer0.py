@@ -4,10 +4,13 @@ from typing import Any
 
 from psycopg import sql
 
-from app.lib.storage import postgres
+from app.lib.storage import postgres, rawdata
 
-RAWDATA_SCHEMA = "rawdata"
-INTERNAL_ID_COLUMN_NAME = "hyperleda_internal_id"
+RAWDATA_SCHEMA = rawdata.RAWDATA_SCHEMA
+INTERNAL_COLUMN_PREFIX = rawdata.INTERNAL_COLUMN_PREFIX
+INTERNAL_ID_COLUMN_NAME = rawdata.INTERNAL_ID_COLUMN_NAME
+ROW_HASH_COLUMN_NAME = rawdata.ROW_HASH_COLUMN_NAME
+is_internal_column = rawdata.is_internal_column
 
 
 def require_table_id(storage: postgres.PgStorage, table_name: str) -> int:
@@ -26,7 +29,7 @@ def rawdata_table(
     storage: postgres.PgStorage,
     *,
     table_name: str | None = None,
-    record_ids: Sequence[str] | None = None,
+    record_ids: Sequence[int] | None = None,
 ) -> Generator[list[int]]:
     if (table_name is None) == (record_ids is None):
         raise ValueError("provide exactly one of table_name or record_ids")
@@ -75,7 +78,7 @@ def touch_table_pgcs(storage: postgres.PgStorage, table_id: int) -> None:
 def build_raw_table_select(
     table_name: str,
     columns: list[str] | None = None,
-    offset: str | None = None,
+    offset: int | None = None,
     order_column: str | None = None,
     order_direction: str = "asc",
     limit: int | None = None,

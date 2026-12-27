@@ -1,5 +1,5 @@
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import structlog
@@ -15,7 +15,7 @@ from tests.lib.postgres import PostgresTestStorage
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
 
 
-def _pgc(storage: postgres.PgStorage, record_id: str) -> int | None:
+def _pgc(storage: postgres.PgStorage, record_id: int) -> int | None:
     return storage.query_one("SELECT pgc FROM layer0.records WHERE id = %s", params=[record_id])["pgc"]
 
 
@@ -24,9 +24,9 @@ def test_submit_crossmatch_v2_assigns_and_keeps_history(
 ) -> None:
     storage = pg_storage.storage
     table_name = "submit_v2_task"
-    new_id = str(uuid4())
-    existing_id = str(uuid4())
-    multi_id = str(uuid4())
+    new_id = 1
+    existing_id = 2
+    multi_id = 3
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
     layer_seed.register_records(storage, table_name, [new_id, existing_id, multi_id])
@@ -93,7 +93,7 @@ def test_submit_crossmatch_v2_skips_manual_choices(
 ) -> None:
     storage = pg_storage.storage
     table_name = "submit_v2_skip_manual"
-    record_id = str(uuid4())
+    record_id = 1
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
     layer_seed.register_records(storage, table_name, [record_id])
@@ -126,7 +126,7 @@ def test_submit_crossmatch_v2_within_radius_rule(
     storage = pg_storage.storage
     table_name = "submit_v2_radius"
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
-    crossmatch_selection.write_candidate_rows(storage, [("near", [100]), ("far", [100])])
+    crossmatch_selection.write_candidate_rows(storage, [(1, [100]), (2, [100])])
     monkeypatch.setattr("prefect.artifacts.create_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.update_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.create_table_artifact", lambda **_: UUID(int=2))
@@ -145,8 +145,8 @@ def test_submit_crossmatch_v2_within_radius_rule(
         task.run()
     finally:
         task.cleanup()
-    assert _pgc(storage, "near") == 100
-    assert _pgc(storage, "far") is None
+    assert _pgc(storage, 1) == 100
+    assert _pgc(storage, 2) is None
 
 
 @pytest.mark.parametrize("bulk_threshold", [20_000, 0])
@@ -164,10 +164,10 @@ def test_submit_crossmatch_v2_all_rules_multibatch_and_row_filter(
     ref_table = "submit_v2_ref"
     ref_bib = layer_seed.create_bibliography(storage, ref_table, 1999, ["ref"], "ref")
     layer_seed.create_table(storage, ref_table, ref_bib)
-    layer_seed.register_records(storage, ref_table, ["ref_rec"])
+    layer_seed.register_records(storage, ref_table, [900])
     layer_seed.register_pgcs(storage, [100, 200])
-    layer_seed.upsert_pgc(storage, {"ref_rec": 200})
-    storage.exec("INSERT INTO designation.data (record_id, design) VALUES ('ref_rec', 'ALT 200')")
+    layer_seed.upsert_pgc(storage, {900: 200})
+    storage.exec("INSERT INTO designation.data (record_id, design) VALUES (900, 'ALT 200')")
     storage.exec(
         "INSERT INTO layer2.objects (pgc, name, objtype, ra, dec) VALUES "
         "(100, 'NGC 100', 'G', 10.0, 20.0), "
@@ -178,58 +178,57 @@ def test_submit_crossmatch_v2_all_rules_multibatch_and_row_filter(
     table_name = f"submit_v2_all_{bulk_threshold}"
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
-    storage.exec(f'ALTER TABLE rawdata."{table_name}" ADD COLUMN hyperleda_internal_id text')
+    storage.exec(f'ALTER TABLE rawdata."{table_name}" ADD COLUMN __record_id bigint')
     storage.exec(f'ALTER TABLE rawdata."{table_name}" ADD COLUMN src_pgc integer')
     storage.exec(f'ALTER TABLE rawdata."{table_name}" ADD COLUMN survey text')
 
-    records = ["rec_1", "rec_2", "rec_zero", "rec_filtered"]
+    records = [1, 2, 3, 4]
     layer_seed.register_records(storage, table_name, records)
     storage.exec(
-        f'INSERT INTO rawdata."{table_name}" (hyperleda_internal_id, src_pgc, survey) VALUES '
-        "('rec_1', 100, 'SDSS_1'), "
-        "('rec_2', 200, 'SDSS_2'), "
-        "('rec_zero', NULL, 'SDSS_3'), "
-        "('rec_filtered', 100, 'OTHER')"
+        f'INSERT INTO rawdata."{table_name}" (__record_id, src_pgc, survey) VALUES '
+        "(1, 100, 'SDSS_1'), "
+        "(2, 200, 'SDSS_2'), "
+        "(3, NULL, 'SDSS_3'), "
+        "(4, 100, 'OTHER')"
     )
     layer_seed.save_structured_data(
         storage,
         "icrs.data",
         ["ra", "e_ra", "dec", "e_dec"],
-        ["rec_1", "rec_2", "rec_filtered"],
+        [1, 2, 4],
         [
             [10.0, 0.1, 20.0, 0.1],
             [50.0, 0.1, 60.0, 0.1],
             [10.0, 0.1, 20.0, 0.1],
         ],
     )
-    # rec_2 carries two designations; only the second matches PGC 200 via designation.data on ref_rec.
     storage.exec(
         "INSERT INTO designation.data (record_id, design) VALUES "
-        "('rec_1', 'NGC 100'), "
-        "('rec_2', 'UNMATCHED'), "
-        "('rec_2', 'ALT 200'), "
-        "('rec_filtered', 'NGC 100')"
+        "(1, 'NGC 100'), "
+        "(2, 'UNMATCHED'), "
+        "(2, 'ALT 200'), "
+        "(4, 'NGC 100')"
     )
     storage.exec(
         "INSERT INTO cz.data (record_id, cz, e_cz, method) VALUES "
-        "('rec_1', 3010.0, 10.0, 'emission'), "
-        "('rec_2', 5990.0, 10.0, 'emission'), "
-        "('rec_filtered', 3000.0, 10.0, 'emission')"
+        "(1, 3010.0, 10.0, 'emission'), "
+        "(2, 5990.0, 10.0, 'emission'), "
+        "(4, 3000.0, 10.0, 'emission')"
     )
     layer_seed.save_structured_data(
         storage,
         "nature.data",
         ["type_name"],
-        ["rec_1", "rec_2", "rec_filtered"],
+        [1, 2, 4],
         [["ext"], ["G"], ["G"]],
     )
     crossmatch_selection.write_candidate_rows(
         storage,
         [
-            ("rec_1", [100, 200]),
-            ("rec_2", [100, 200]),
-            ("rec_zero", []),
-            ("rec_filtered", [100]),
+            (1, [100, 200]),
+            (2, [100, 200]),
+            (3, []),
+            (4, [100]),
         ],
     )
     storage.exec("DELETE FROM common.pgc_changes")
@@ -257,11 +256,11 @@ def test_submit_crossmatch_v2_all_rules_multibatch_and_row_filter(
     finally:
         task.cleanup()
 
-    assert _pgc(storage, "rec_1") == 100
-    assert _pgc(storage, "rec_2") == 200
-    minted_pgc = _pgc(storage, "rec_zero")
+    assert _pgc(storage, 1) == 100
+    assert _pgc(storage, 2) == 200
+    minted_pgc = _pgc(storage, 3)
     assert minted_pgc is not None and minted_pgc not in (100, 200)
-    assert _pgc(storage, "rec_filtered") is None
+    assert _pgc(storage, 4) is None
 
     logged_pgcs = {int(row["pgc"]) for row in storage.query("SELECT pgc FROM common.pgc_changes")}
     assert logged_pgcs == {100, 200, minted_pgc}

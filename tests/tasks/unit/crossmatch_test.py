@@ -25,7 +25,7 @@ def test_group_inputs_converts_cz_km_s_to_redshift() -> None:
     grouped = group_inputs(
         [
             {
-                "id": "r1",
+                "id": 1,
                 "ra": 230.73,
                 "dec": 30.98,
                 "design": "SDSS J152255.57+305907.3",
@@ -40,7 +40,7 @@ def test_group_inputs_converts_cz_km_s_to_redshift() -> None:
             }
         ]
     )
-    record = grouped["r1"]
+    record = grouped[1]
     assert record["new_redshift"] == pytest.approx(0.00008478, abs=1e-8)
     assert record["candidates"][0][4] == pytest.approx(0.08031, abs=1e-5)
 
@@ -62,7 +62,7 @@ def test_group_inputs_converts_cz_km_s_to_redshift() -> None:
 def test_resolve_inputs_unions_same_name_pgcs_across_designations() -> None:
     inputs = [
         {
-            "id": "r1",
+            "id": 1,
             "claimed_pgc": None,
             "ra": 116.6812,
             "dec": -5.7887,
@@ -78,7 +78,7 @@ def test_resolve_inputs_unions_same_name_pgcs_across_designations() -> None:
             "neighbor_czs": None,
         },
         {
-            "id": "r1",
+            "id": 1,
             "claimed_pgc": None,
             "ra": 116.6812,
             "dec": -5.7887,
@@ -332,9 +332,9 @@ def test_results_to_rows_and_distribution() -> None:
     other = {Parameter.COORDINATES: True, Parameter.NAME: False, Parameter.NATURE: False}
     rows = results_to_rows(
         [
-            ("a", CrossmatchResult(status=CrossmatchStatus.NEW, triage_status=TriageStatus.RESOLVED)),
+            (1, CrossmatchResult(status=CrossmatchStatus.NEW, triage_status=TriageStatus.RESOLVED)),
             (
-                "b",
+                2,
                 CrossmatchResult(
                     status=CrossmatchStatus.EXISTING,
                     triage_status=TriageStatus.RESOLVED,
@@ -344,7 +344,7 @@ def test_results_to_rows_and_distribution() -> None:
                 ),
             ),
             (
-                "c",
+                3,
                 CrossmatchResult(
                     status=CrossmatchStatus.COLLIDING,
                     triage_status=TriageStatus.PENDING,
@@ -355,9 +355,9 @@ def test_results_to_rows_and_distribution() -> None:
         ]
     )
     assert rows == [
-        ("a", enums.RecordTriageStatus.RESOLVED, []),
-        ("b", enums.RecordTriageStatus.RESOLVED, [(3, params)]),
-        ("c", enums.RecordTriageStatus.PENDING, [(2, params), (8, other)]),
+        (1, enums.RecordTriageStatus.RESOLVED, []),
+        (2, enums.RecordTriageStatus.RESOLVED, [(3, params)]),
+        (3, enums.RecordTriageStatus.PENDING, [(2, params), (8, other)]),
     ]
     assert candidates_to_metadata(rows[0][2]) == {}
     assert candidates_to_metadata(rows[1][2]) == {
@@ -372,7 +372,7 @@ def test_results_to_rows_and_distribution() -> None:
     manual = results_to_rows(
         [
             (
-                "d",
+                4,
                 CrossmatchResult(
                     status=CrossmatchStatus.EXISTING,
                     triage_status=TriageStatus.RESOLVED,
@@ -381,7 +381,7 @@ def test_results_to_rows_and_distribution() -> None:
                 ),
             ),
             (
-                "e",
+                5,
                 CrossmatchResult(
                     status=CrossmatchStatus.COLLIDING,
                     triage_status=TriageStatus.PENDING,
@@ -391,8 +391,8 @@ def test_results_to_rows_and_distribution() -> None:
         ]
     )
     assert manual == [
-        ("d", enums.RecordTriageStatus.RESOLVED, [3]),
-        ("e", enums.RecordTriageStatus.PENDING, [2, 8]),
+        (4, enums.RecordTriageStatus.RESOLVED, [3]),
+        (5, enums.RecordTriageStatus.PENDING, [2, 8]),
     ]
     assert candidates_to_metadata([3]) == {"candidates": [{"pgc": 3}]}
     assert candidates_to_metadata([2, 8]) == {"candidates": [{"pgc": 2}, {"pgc": 8}]}

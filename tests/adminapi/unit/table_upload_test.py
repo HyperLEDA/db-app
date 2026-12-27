@@ -1,6 +1,8 @@
+import uuid
 from contextlib import contextmanager
 from unittest import mock
 
+import pydantic
 import pytest
 from astropy import units
 
@@ -13,7 +15,13 @@ from tests import lib
 
 _INTERNAL_ID_COLUMN = postgres.ColumnInfo(
     name=repository.INTERNAL_ID_COLUMN_NAME,
-    data_type=mapping.TYPE_TEXT,
+    data_type=mapping.TYPE_BIGINT,
+    not_null=True,
+)
+
+_ROW_HASH_COLUMN = postgres.ColumnInfo(
+    name=repository.ROW_HASH_COLUMN_NAME,
+    data_type=mapping.TYPE_UUID,
     not_null=True,
 )
 
@@ -85,10 +93,11 @@ def test_add_data(upload_manager: tuple[mock.MagicMock, domain.TableUploadManage
 
     assert list(call_args.args[0].data["test"]) == ["row", "row2"]
     assert list(call_args.args[0].data["number"]) == [41, 43]
-    assert list(call_args.args[0].data["hyperleda_internal_id"]) == [
-        "6381dbe5-1a87-9eef-9861-909641189bc4",
-        "cc78cdbd-573d-cc4e-2c25-c34934616290",
+    assert list(call_args.args[0].data[repository.ROW_HASH_COLUMN_NAME]) == [
+        uuid.UUID("6381dbe5-1a87-9eef-9861-909641189bc4"),
+        uuid.UUID("cc78cdbd-573d-cc4e-2c25-c34934616290"),
     ]
+    repo.register_records.assert_not_called()
 
 
 def test_add_data_identical_rows(upload_manager: tuple[mock.MagicMock, domain.TableUploadManager]) -> None:
@@ -113,6 +122,41 @@ def test_add_data_identical_rows(upload_manager: tuple[mock.MagicMock, domain.Ta
 
     assert list(call_args.args[0].data["test"]) == ["row"]
     assert list(call_args.args[0].data["number"]) == [41]
+
+
+@pytest.mark.parametrize("bad_col", ["__record_id", "__row_hash", "__custom_internal"])
+def test_internal_dunder_columns_forbidden(
+    upload_manager: tuple[mock.MagicMock, domain.TableUploadManager],
+    bad_col: str,
+) -> None:
+    repo, manager = upload_manager
+    lib.returns(repo.create_bibliography, 41)
+    lib.returns(repo.get_source_entry, mock.MagicMock(id=42))
+
+    with pytest.raises(pydantic.ValidationError, match="Forbidden column name"):
+        adminapi.ColumnDescription(name=bad_col, data_type=adminapi.DatatypeEnum["str"])
+
+    bypassed_col = adminapi.ColumnDescription.model_construct(name=bad_col, data_type=adminapi.DatatypeEnum["str"])
+    bypassed_req = adminapi.CreateTableRequest.model_construct(
+        table_name="test",
+        columns=[bypassed_col],
+        bibcode="some_custom_code",
+        datatype=enums.DataType.REGULAR,
+        description="",
+    )
+    with pytest.raises(errors.RuleValidationError, match="reserved"):
+        manager.create_table(bypassed_req)
+
+    with pytest.raises(errors.RuleValidationError, match="reserved"):
+        manager.add_data(adminapi.AddDataRequest(table_name="test_table", data=[{bad_col: "x", "ok": 1}]))
+
+    with pytest.raises(errors.NotFoundError, match="column"):
+        manager.patch_table(
+            adminapi.PatchTableRequest(
+                table_name="test_table",
+                columns={bad_col: adminapi.PatchColumnSpec(description="nope")},
+            )
+        )
 
 
 @pytest.mark.parametrize(
@@ -224,6 +268,7 @@ def test_internal_comms_not_found(upload_manager: tuple[mock.MagicMock, domain.T
                 name="test",
                 columns={
                     repository.INTERNAL_ID_COLUMN_NAME: _INTERNAL_ID_COLUMN,
+                    repository.ROW_HASH_COLUMN_NAME: _ROW_HASH_COLUMN,
                     "name": postgres.ColumnInfo(
                         "name",
                         "text",
@@ -243,6 +288,7 @@ def test_internal_comms_not_found(upload_manager: tuple[mock.MagicMock, domain.T
                 name="test",
                 columns={
                     repository.INTERNAL_ID_COLUMN_NAME: _INTERNAL_ID_COLUMN,
+                    repository.ROW_HASH_COLUMN_NAME: _ROW_HASH_COLUMN,
                     "name": postgres.ColumnInfo("name", "text"),
                 },
                 primary_keys={repository.INTERNAL_ID_COLUMN_NAME},
@@ -256,6 +302,7 @@ def test_internal_comms_not_found(upload_manager: tuple[mock.MagicMock, domain.T
                 name="test",
                 columns={
                     repository.INTERNAL_ID_COLUMN_NAME: _INTERNAL_ID_COLUMN,
+                    repository.ROW_HASH_COLUMN_NAME: _ROW_HASH_COLUMN,
                     "name": postgres.ColumnInfo("name", "text", unit=units.Unit("m / s").to_string()),
                 },
                 primary_keys={repository.INTERNAL_ID_COLUMN_NAME},
@@ -276,6 +323,7 @@ def test_internal_comms_not_found(upload_manager: tuple[mock.MagicMock, domain.T
                 name="test",
                 columns={
                     repository.INTERNAL_ID_COLUMN_NAME: _INTERNAL_ID_COLUMN,
+                    repository.ROW_HASH_COLUMN_NAME: _ROW_HASH_COLUMN,
                     "name": postgres.ColumnInfo("name", "text", description="some description (unit not_a_unit)"),
                 },
                 primary_keys={repository.INTERNAL_ID_COLUMN_NAME},
@@ -295,6 +343,7 @@ def test_internal_comms_not_found(upload_manager: tuple[mock.MagicMock, domain.T
                 name="test",
                 columns={
                     repository.INTERNAL_ID_COLUMN_NAME: _INTERNAL_ID_COLUMN,
+                    repository.ROW_HASH_COLUMN_NAME: _ROW_HASH_COLUMN,
                     "name": postgres.ColumnInfo("name", "text", description="(unit not_a_unit)"),
                 },
                 primary_keys={repository.INTERNAL_ID_COLUMN_NAME},
@@ -330,7 +379,7 @@ def test_get_records_returns_records_with_pgc(
     repo, manager = get_records_manager
     repo.fetch_records.return_value = [
         model.TableRecord(
-            id="rec1",
+            id=1,
             original_data={"name": "A"},
             pgc=1001,
             triage_status="resolved",
@@ -338,7 +387,7 @@ def test_get_records_returns_records_with_pgc(
             table_name="t",
         ),
         model.TableRecord(
-            id="rec2",
+            id=2,
             original_data={"name": "B"},
             pgc=1002,
             triage_status="pending",
@@ -351,13 +400,14 @@ def test_get_records_returns_records_with_pgc(
     response = manager.get_records(request)
 
     assert len(response.records) == 2
-    assert response.records[0].id == "rec1"
+    assert response.records[0].id == 1
+    assert response.model_dump(mode="json")["records"][0]["id"] == "rec_1"
     assert response.records[0].table_name == "t"
     assert response.records[0].original_data == {"name": "A"}
     assert response.records[0].pgc == 1001
     assert response.records[0].crossmatch.triage_status == adminapi.CrossmatchTriageStatus.RESOLVED
     assert response.records[0].crossmatch.candidates == [adminapi.RecordCrossmatchCandidate(pgc=1001)]
-    assert response.records[1].id == "rec2"
+    assert response.records[1].id == 2
     assert response.records[1].original_data == {"name": "B"}
     assert response.records[1].pgc == 1002
     assert response.records[1].crossmatch.triage_status == adminapi.CrossmatchTriageStatus.PENDING
@@ -394,26 +444,26 @@ def test_get_records_passes_filters_and_schema_fallbacks(
     )
     assert repo.fetch_records.call_args[1]["triage_status"] == "pending"
 
-    manager.get_records(adminapi.GetRecordsRequest(table_name="t", record_id="rec-1"))
-    assert repo.fetch_records.call_args[1]["record_id"] == "rec-1"
+    manager.get_records(adminapi.GetRecordsRequest(table_name="t", record_id="rec_1"))
+    assert repo.fetch_records.call_args[1]["record_id"] == 1
 
-    manager.get_records(adminapi.GetRecordsRequest(pgc=42, after_id="rec-1", page=0, page_size=1))
+    manager.get_records(adminapi.GetRecordsRequest(pgc=42, after_id="rec_1", page=0, page_size=1))
     assert repo.fetch_records.call_args[1]["pgc_value"] == 42
-    assert repo.fetch_records.call_args[1]["after_id"] == "rec-1"
+    assert repo.fetch_records.call_args[1]["after_id"] == 1
     assert repo.fetch_records.call_args[1]["before_id"] is None
     assert repo.fetch_records.call_args[1]["order_direction"] == "asc"
 
-    manager.get_records(adminapi.GetRecordsRequest(table_name="t", before_id="rec-2", page=0, page_size=1))
-    assert repo.fetch_records.call_args[1]["before_id"] == "rec-2"
+    manager.get_records(adminapi.GetRecordsRequest(table_name="t", before_id="rec_2", page=0, page_size=1))
+    assert repo.fetch_records.call_args[1]["before_id"] == 2
     assert repo.fetch_records.call_args[1]["after_id"] is None
     assert repo.fetch_records.call_args[1]["order_direction"] == "desc"
 
     with pytest.raises(ValueError, match="after_id and before_id"):
-        adminapi.GetRecordsRequest(after_id="rec-1", before_id="rec-2")
+        adminapi.GetRecordsRequest(after_id="rec_1", before_id="rec_2")
 
     repo.fetch_records.return_value = [
         model.TableRecord(
-            id="rec1",
+            id=1,
             original_data={"name": "A"},
             pgc=None,
             triage_status="unprocessed",
@@ -430,7 +480,7 @@ def test_get_records_passes_filters_and_schema_fallbacks(
 
     repo.get_table_metadata.side_effect = metadata
     failed = manager.get_records(adminapi.GetRecordsRequest(table_name="t"))
-    assert [record.id for record in failed.records] == ["rec1"]
+    assert [record.id for record in failed.records] == [1]
     assert failed.records[0].original_data == {"name": "A"}
     assert failed.schema_.original_data.description == {}
 
@@ -453,7 +503,7 @@ def test_get_records_pgc_none_when_missing(
     repo, manager = get_records_manager
     repo.fetch_records.return_value = [
         model.TableRecord(
-            id="rec1",
+            id=1,
             original_data={"name": "A"},
             pgc=1001,
             triage_status="resolved",
@@ -461,7 +511,7 @@ def test_get_records_pgc_none_when_missing(
             table_name="t",
         ),
         model.TableRecord(
-            id="rec2",
+            id=2,
             original_data={"name": "B"},
             pgc=None,
             triage_status="unprocessed",

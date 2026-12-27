@@ -39,7 +39,7 @@ class _FakeDistance:
         return results
 
 
-def _seed_redshift(storage: postgres.PgStorage, table_name: str, record_id: str, pgc: int, cz: float) -> None:
+def _seed_redshift(storage: postgres.PgStorage, table_name: str, record_id: int, pgc: int, cz: float) -> None:
     layer_seed.register_records(storage, table_name, [record_id])
     layer_seed.register_pgcs(storage, [pgc])
     layer_seed.upsert_pgc(storage, {record_id: pgc})
@@ -82,14 +82,14 @@ def test_import_distance_saves_direct_and_single_cf4pp_root(
         ON CONFLICT (id) DO NOTHING
         """
     )
-    layer_seed.register_records(storage, "test_distance_import", ["d9201"])
+    layer_seed.register_records(storage, "test_distance_import", [9201])
     layer_seed.register_pgcs(storage, [9201, 9205])
-    layer_seed.upsert_pgc(storage, {"d9201": 9201})
+    layer_seed.upsert_pgc(storage, {9201: 9201})
     layer_seed.save_structured_data(
         storage,
         "distance.data",
         ["modulus", "em_modulus", "ep_modulus", "calib_id"],
-        ["d9201"],
+        [9201],
         [[30.0, 0.2, 0.2, "trgb-test"]],
         conflict_keys=layer1.DistanceCatalogObject.layer1_primary_keys(),
     )
@@ -101,9 +101,9 @@ def test_import_distance_saves_direct_and_single_cf4pp_root(
         "INSERT INTO layer2.cz (pgc, cz, e_cz) VALUES (%s, %s, %s)",
         params=[9201, 1000.0, 15.0],
     )
-    _seed_redshift(storage, "test_distance_import", "z9202", 9202, 1000.0)
-    _seed_redshift(storage, "test_distance_import", "z9203", 9203, 9000.0)
-    _seed_redshift(storage, "test_distance_import", "z9204", 9204, 30000.0)
+    _seed_redshift(storage, "test_distance_import", 9202, 9202, 1000.0)
+    _seed_redshift(storage, "test_distance_import", 9203, 9203, 9000.0)
+    _seed_redshift(storage, "test_distance_import", 9204, 9204, 30000.0)
     storage.exec(
         "INSERT INTO layer2.distance (pgc, method, d, e_d) VALUES (%s, 'CF4++', 5, 1), (%s, 'TRGB', 4, 0.5)",
         params=[9204, 9205],

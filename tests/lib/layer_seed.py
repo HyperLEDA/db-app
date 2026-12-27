@@ -52,7 +52,7 @@ def create_table(
     return table_id
 
 
-def register_records(storage: postgres.PgStorage, table_name: str, record_ids: list[str]) -> None:
+def register_records(storage: postgres.PgStorage, table_name: str, record_ids: list[int]) -> None:
     table_id_row = storage.query_one(
         "SELECT * FROM layer0.tables WHERE table_name=%s",
         params=[table_name],
@@ -72,8 +72,8 @@ def register_pgcs(storage: postgres.PgStorage, pgcs: list[int]) -> None:
     )
 
 
-def upsert_pgc(storage: postgres.PgStorage, pgcs: dict[str, int | None]) -> None:
-    pgcs_to_insert: dict[str, int] = {}
+def upsert_pgc(storage: postgres.PgStorage, pgcs: dict[int, int | None]) -> None:
+    pgcs_to_insert: dict[int, int] = {}
     new_records = [record_id for record_id, pgc in pgcs.items() if pgc is None]
     if new_records:
         row = storage.query_one("INSERT INTO common.pgc (id) VALUES (DEFAULT) RETURNING id")
@@ -99,7 +99,7 @@ def save_structured_data(
     storage: postgres.PgStorage,
     table: str,
     columns: list[str],
-    ids: list[str],
+    ids: list[int],
     data: list[list[Any]],
     conflict_keys: list[str] | None = None,
 ) -> None:
@@ -110,8 +110,8 @@ def save_structured_data(
 def seed_layer1_table(
     storage: postgres.PgStorage,
     table_name: str,
-    record_ids: Sequence[str],
-    pgcs: dict[str, int],
+    record_ids: Sequence[int],
+    pgcs: dict[int, int],
     layer1_table: str,
     columns: list[str],
     rows: list[list[Any]],
@@ -130,13 +130,13 @@ def seed_layer1_table(
 def seed_crossmatch_preview_table(storage: postgres.PgStorage, table_name: str) -> None:
     bib_id = create_bibliography(storage, f"bib-{table_name}", 2000, ["test"], "test")
     create_table(storage, table_name, bib_id)
-    register_records(storage, table_name, ["near", "far"])
+    register_records(storage, table_name, [1, 2])
     register_pgcs(storage, [100])
     save_structured_data(
         storage,
         "icrs.data",
         ["ra", "e_ra", "dec", "e_dec"],
-        ["near", "far"],
+        [1, 2],
         [
             [10.0, 0.1, 20.0, 0.1],
             [180.0, 0.1, 0.0, 0.1],

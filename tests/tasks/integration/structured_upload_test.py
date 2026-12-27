@@ -19,7 +19,7 @@ def _prepare_raw(db: postgres.PgStorage, table_name: str) -> sql.Identifier:
     bib_id = layer_seed.create_bibliography(db, f"bib-{table_name}", 2000, ["test"], "test")
     layer_seed.create_table(db, table_name, bib_id)
     table = sql.Identifier("rawdata", table_name)
-    db.exec(sql.SQL("ALTER TABLE {} ADD COLUMN hyperleda_internal_id text").format(table))
+    db.exec(sql.SQL("ALTER TABLE {} ADD COLUMN __record_id bigint").format(table))
     db.exec(sql.SQL("ALTER TABLE {} ADD COLUMN design text").format(table))
     return table
 
@@ -28,12 +28,12 @@ def _seed(storage: PostgresTestStorage, table_name: str) -> int:
     db = storage.storage
     table = _prepare_raw(db, table_name)
     db.exec(
-        sql.SQL("INSERT INTO {} (hyperleda_internal_id, design) VALUES (%s, %s), (%s, %s)").format(table),
-        params=["r1", "ngc905", "r2", None],
+        sql.SQL("INSERT INTO {} (__record_id, design) VALUES (%s, %s), (%s, %s)").format(table),
+        params=[1, "ngc905", 2, None],
     )
-    layer_seed.register_records(db, table_name, ["r1", "r2"])
+    layer_seed.register_records(db, table_name, [1, 2])
     layer_seed.register_pgcs(db, [4242])
-    db.exec("UPDATE layer0.records SET pgc = %s WHERE id = %s", params=[4242, "r1"])
+    db.exec("UPDATE layer0.records SET pgc = %s WHERE id = %s", params=[4242, 1])
     db.exec("DELETE FROM common.pgc_changes")
     db.exec(
         "UPDATE layer0.tables SET modification_dt = TIMESTAMP '2000-01-01' WHERE table_name = %s",
@@ -42,17 +42,17 @@ def _seed(storage: PostgresTestStorage, table_name: str) -> int:
     return 4242
 
 
-def _seed_bulk(storage: PostgresTestStorage, table_name: str, count: int) -> list[str]:
+def _seed_bulk(storage: PostgresTestStorage, table_name: str, count: int) -> list[int]:
     db = storage.storage
     table = _prepare_raw(db, table_name)
     db.exec(
         sql.SQL(
-            "INSERT INTO {} (hyperleda_internal_id, design) "
-            "SELECT 'r' || lpad(g::text, 6, '0'), 'ngc' || g || repeat('x', 200) FROM generate_series(1, %s) AS g"
+            "INSERT INTO {} (__record_id, design) "
+            "SELECT g, 'ngc' || g || repeat('x', 200) FROM generate_series(1, %s) AS g"
         ).format(table),
         params=[count],
     )
-    ids = [f"r{i:06d}" for i in range(1, count + 1)]
+    ids = list(range(1, count + 1))
     layer_seed.register_records(db, table_name, ids)
     return ids
 
@@ -74,13 +74,13 @@ def _run(
     *,
     batch_size: int = 10,
     monkeypatch: pytest.MonkeyPatch,
-) -> list[list[str]]:
-    batches: list[list[str]] = []
+) -> list[list[int]]:
+    batches: list[list[int]] = []
     original = repository.Repository.fetch_rawdata_pages
 
     def spy(self: repository.Repository, *args: object, **kwargs: object) -> list[dict[str, object]]:
         rows = original(self, *args, **kwargs)
-        batches.append([str(row["hyperleda_internal_id"]) for row in rows])
+        batches.append([int(row["__record_id"]) for row in rows])
         return rows
 
     monkeypatch.setattr(repository.Repository, "fetch_rawdata_pages", spy)
@@ -118,7 +118,7 @@ def test_schema_and_write(pg_storage: PostgresTestStorage, monkeypatch: pytest.M
     modified = pg_storage.storage.query_one(
         "SELECT modification_dt FROM layer0.tables WHERE table_name = %s", params=[table_name]
     )
-    assert stored == [{"record_id": "r1", "design": "NGC 905"}]
+    assert stored == [{"record_id": 1, "design": "NGC 905"}]
     assert modified["modification_dt"].year != 2000
     assert len(pg_storage.storage.query("SELECT pgc FROM common.pgc_changes WHERE pgc = %s", params=[pgc])) == 1
 
@@ -137,13 +137,11 @@ def test_batch_reads(pg_storage: PostgresTestStorage, monkeypatch: pytest.Monkey
 
 def test_empty_pages_and_unanalyzed_stats(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
     ids = _seed_bulk(pg_storage, "upload_gap", 300)
-    pg_storage.storage.exec(
-        "DELETE FROM rawdata.upload_gap WHERE hyperleda_internal_id BETWEEN 'r000050' AND 'r000200'"
-    )
+    pg_storage.storage.exec("DELETE FROM rawdata.upload_gap WHERE __record_id BETWEEN 50 AND 200")
     batches = _run(pg_storage, "upload_gap", batch_size=30, monkeypatch=monkeypatch)
     empty_index = next(i for i, batch in enumerate(batches) if not batch)
     assert any(batches[empty_index + 1 :])
-    assert sorted(i for batch in batches for i in batch) == [i for i in ids if not "r000050" <= i <= "r000200"]
+    assert sorted(i for batch in batches for i in batch) == [i for i in ids if not 50 <= i <= 200]
 
     unanalyzed = _seed_bulk(pg_storage, "upload_unanalyzed", 300)
     assert (

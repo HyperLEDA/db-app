@@ -3,6 +3,8 @@ from typing import Any
 
 import pydantic
 
+from app.lib.record_id import RecordId
+
 
 class UploadStatus(enum.Enum):
     UPLOADED = "uploaded"
@@ -20,9 +22,9 @@ class GetRecordsRequest(pydantic.BaseModel):
     page: int = 0
     page_size: int = 25
     pgc: int | None = None
-    record_id: str | None = None
-    after_id: str | None = None
-    before_id: str | None = None
+    record_id: RecordId | None = None
+    after_id: RecordId | None = None
+    before_id: RecordId | None = None
     upload_status: UploadStatus | None = None
     triage_status: CrossmatchTriageStatus | None = None
 
@@ -83,7 +85,7 @@ class RecordCatalogValues(pydantic.BaseModel):
 
 
 class Record(pydantic.BaseModel):
-    id: str
+    id: RecordId
     table_name: str
     original_data: dict[str, Any]
     pgc: int | None

@@ -1,5 +1,5 @@
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import structlog
@@ -14,7 +14,7 @@ from tests.lib.postgres import PostgresTestStorage
 pytestmark = pytest.mark.usefixtures("cleared_pg_storage")
 
 
-def _pgc(storage: postgres.PgStorage, record_id: str) -> int | None:
+def _pgc(storage: postgres.PgStorage, record_id: int) -> int | None:
     return storage.query_one("SELECT pgc FROM layer0.records WHERE id = %s", params=[record_id])["pgc"]
 
 
@@ -23,10 +23,10 @@ def test_submit_crossmatch_manual_assigns_resolvable_choices(
 ) -> None:
     storage = pg_storage.storage
     table_name = "submit_manual_task"
-    existing_id = str(uuid4())
-    new_id = str(uuid4())
-    multi_id = str(uuid4())
-    submitted_id = str(uuid4())
+    existing_id = 1
+    new_id = 2
+    multi_id = 3
+    submitted_id = 4
     bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
     layer_seed.register_records(storage, table_name, [existing_id, new_id, multi_id, submitted_id])
