@@ -8,6 +8,7 @@ import pydantic
 from app.adminapi import repository
 from app.adminapi.clients.prefect import PrefectClient
 from app.catalogs import layer0
+from app.lib import formula
 from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
@@ -223,6 +224,8 @@ class CrossmatchManager:
             decisions, eligible_percent, total_count = self._repo.preview_submit_crossmatch_v2(
                 selection, request.sample_size
             )
+        except formula.ExpressionEvaluationError as exc:
+            raise RuleValidationError(str(exc)) from exc
         except RuntimeError as exc:
             if "not in layer0.tables" not in str(exc):
                 raise

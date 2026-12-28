@@ -1,12 +1,63 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any
 
 import numpy as np
+import pydantic
 from astropy import units as u
+from pydantic_core import PydanticCustomError
 
-from app.lib import record_id
-from app.lib.formula import core, errors, values
+from app.lib import formula, record_id
+
+_COLUMN_LOOKUP = "col"
+_LOOKUP_FIELDS = {_COLUMN_LOOKUP: None}
+
+
+def parse(source: str) -> formula.Expression:
+    return formula.parse(source, lookup_fields=_LOOKUP_FIELDS)
+
+
+def referenced_columns(expression: formula.Expression) -> frozenset[str]:
+    return frozenset(field for lookup, field in expression.referenced_fields if lookup == _COLUMN_LOOKUP)
+
+
+def _validate_expression_str(source: str) -> str:
+    diagnostics = formula.validate_expression(source, lookup_fields=_LOOKUP_FIELDS)
+    if not diagnostics:
+        return source
+    raise PydanticCustomError(
+        "expression",
+        "invalid expression",
+        {"diagnostics": [asdict(item) for item in diagnostics]},
+    )
+
+
+ExpressionStr = Annotated[str, pydantic.AfterValidator(_validate_expression_str)]
+
+
+def expression_syntax_help() -> str:
+    return f"""\
+{formula.expression_syntax_help()}
+
+## Rawdata columns
+
+Use `{_COLUMN_LOOKUP}("name")` to read a rawdata column. Values carry the units from column metadata.
+Log columns (`mag`/`dex`) yield the bare exponent. Multiply by the scale yourself.
+
+## Examples
+
+- Fill a column with a constant such as `1.5`, `180 * deg`, or `"G"`
+- Copy another column with `col("ra")`
+- Apply a mathematical expression with `3 * 10 ** col("logd25") * arcsec`
+- Choose a value with `where(col("v") > 0, col("v"), 0)`
+- Choose among several values with `select(col("t") == "E", 1, col("t") == "S", 2, 0)`
+- Combine conditions with `and_(col("v") > 0, not_(isin(col("t"), "E", "S0")))`
+- Match text with `where(contains(col("name"), "NGC"), 1, 0)`
+- Slice and concatenate text with `"NGC " + slice(col("name"), 3, 7)`
+- Normalize a designation with `normalize_name(col("name"))`
+- Parse text as a number with `num(slice(col("id"), 1, 5)) * deg`
+- Convert coordinates to ICRS with `to_icrs_ra(col("al1950"), col("de1950"), "B1950")`
+- Convert a velocity to heliocentric cz with `to_heliocentric_cz(col("VLSR"), col("ra"), col("dec"), "lsr")`"""
 
 
 @dataclass(frozen=True)
@@ -38,14 +89,14 @@ def prepare_batch(
     referenced: Sequence[str],
     column_units: Mapping[str, str],
     id_column: str,
-) -> tuple[list[Mapping[str, Any]], list[int], dict[str, values.Value]]:
+) -> tuple[list[Mapping[str, Any]], list[int], dict[str, formula.Value]]:
     keep = np.ones(len(rows), dtype=bool)
     for column in referenced:
         keep &= np.fromiter((row.get(column) is not None for row in rows), dtype=bool, count=len(rows))
     kept = [row for row, flag in zip(rows, keep, strict=True) if flag]
     ids = [int(row[id_column]) for row in kept]
     columns = {
-        column: values.column_quantity([row[column] for row in kept], column_units.get(column, ""))
+        column: formula.column_quantity([row[column] for row in kept], column_units.get(column, ""))
         for column in referenced
     }
     return kept, ids, columns
@@ -55,12 +106,12 @@ def evaluate_batch(
     rows: Sequence[Mapping[str, Any]],
     output_columns: Sequence[str],
     expressions: Mapping[str, str],
-    parsed: Mapping[str, core.Expression],
+    parsed: Mapping[str, formula.Expression],
     fields_by_name: Mapping[str, OutputField],
     column_units: Mapping[str, str],
     id_column: str,
 ) -> tuple[list[int], list[list[Any]]]:
-    referenced = sorted(set().union(*(expr.referenced_columns for expr in parsed.values())))
+    referenced = sorted(set().union(*(referenced_columns(expr) for expr in parsed.values())))
     kept, ids, columns = prepare_batch(rows, referenced, column_units, id_column)
     if not kept:
         return [], []
@@ -75,8 +126,8 @@ def evaluate_batch(
 def evaluate_field(
     field: OutputField,
     source: str,
-    expression: core.Expression,
-    columns: Mapping[str, values.Value],
+    expression: formula.Expression,
+    columns: Mapping[str, formula.Value],
     column_units: Mapping[str, str],
     rows: Sequence[Mapping[str, Any]],
     ids: Sequence[int],
@@ -89,8 +140,8 @@ def evaluate_field(
 def _evaluate_numeric(
     field: OutputField,
     source: str,
-    expression: core.Expression,
-    columns: Mapping[str, values.Value],
+    expression: formula.Expression,
+    columns: Mapping[str, formula.Value],
     column_units: Mapping[str, str],
     rows: Sequence[Mapping[str, Any]],
     ids: Sequence[int],
@@ -98,8 +149,8 @@ def _evaluate_numeric(
     size = len(rows)
     try:
         with np.errstate(all="ignore"):
-            quantity = _as_quantity(core.evaluate(expression, columns))
-    except (errors.ExpressionEvaluationError, ValueError, u.UnitConversionError) as e:
+            quantity = _as_quantity(formula.evaluate(expression, {_COLUMN_LOOKUP: columns}))
+    except (formula.ExpressionEvaluationError, ValueError, u.UnitConversionError) as e:
         raise RuntimeError(
             f"failed to evaluate {field.name!r} ({source!r}){_context(expression, column_units)}: {e}"
         ) from e
@@ -124,7 +175,7 @@ def _evaluate_numeric(
 def _check_finite(
     field: OutputField,
     source: str,
-    expression: core.Expression,
+    expression: formula.Expression,
     numbers: np.ndarray,
     rows: Sequence[Mapping[str, Any]],
     ids: Sequence[int],
@@ -133,7 +184,7 @@ def _check_finite(
     if len(bad) == 0:
         return
     first = int(bad[0])
-    inputs = ", ".join(f"{column}={rows[first][column]!r}" for column in sorted(expression.referenced_columns))
+    inputs = ", ".join(f"{column}={rows[first][column]!r}" for column in sorted(referenced_columns(expression)))
     raise RuntimeError(
         f"{field.name!r} ({source!r}) produced {len(bad)} non-finite value(s) out of {len(numbers)} rows; "
         f"first at record {record_id.format_record_id(ids[first])}, value {numbers[first]!r}"
@@ -144,24 +195,25 @@ def _check_finite(
 def _evaluate_text(
     field: OutputField,
     source: str,
-    expression: core.Expression,
-    columns: Mapping[str, values.Value],
+    expression: formula.Expression,
+    columns: Mapping[str, formula.Value],
     column_units: Mapping[str, str],
     size: int,
 ) -> list[str]:
     try:
         with np.errstate(all="ignore"):
-            return values.value_to_str_list(core.evaluate(expression, columns), size)
-    except (errors.ExpressionEvaluationError, ValueError, TypeError) as e:
+            return formula.value_to_str_list(formula.evaluate(expression, {_COLUMN_LOOKUP: columns}), size)
+    except (formula.ExpressionEvaluationError, ValueError, TypeError) as e:
         raise RuntimeError(
             f"failed to evaluate {field.name!r} ({source!r}){_context(expression, column_units)}: {e}"
         ) from e
 
 
-def _context(expression: core.Expression, column_units: Mapping[str, str]) -> str:
-    if not expression.referenced_columns:
+def _context(expression: formula.Expression, column_units: Mapping[str, str]) -> str:
+    columns = referenced_columns(expression)
+    if not columns:
         return ""
-    parts = [f"{column}={column_units.get(column, '')!r}" for column in sorted(expression.referenced_columns)]
+    parts = [f"{column}={column_units.get(column, '')!r}" for column in sorted(columns)]
     return f"; columns: {', '.join(parts)}"
 
 

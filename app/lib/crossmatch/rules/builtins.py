@@ -5,6 +5,7 @@ import pydantic
 from numpy.typing import NDArray
 
 from app.lib.crossmatch import parameters, statistics
+from app.lib.crossmatch.rules import custom
 from app.lib.crossmatch.rules.base import PairBatch, RuleDep, SubmitRule
 
 
@@ -150,6 +151,7 @@ def _optional_type(value: np.str_) -> str | None:
 
 
 RULES: dict[str, type[SubmitRule]] = {
+    "custom": custom.CustomRule,
     "within_radius": WithinRadius,
     "matching_name": MatchingName,
     "claimed_pgc": ClaimedPgc,

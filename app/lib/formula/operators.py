@@ -15,7 +15,7 @@ OPERATORS: tuple[OperatorDef, ...] = (
     OperatorDef("*", "Multiplication"),
     OperatorDef("/", "Division"),
     OperatorDef("**", "Exponentiation"),
-    OperatorDef("%", 'Modulo; divisor must carry units (e.g. col("pa") % (180 * deg))'),
+    OperatorDef("%", "Modulo, for example (361 * deg) % (180 * deg)"),
     OperatorDef("==", "Equal"),
     OperatorDef("!=", "Not equal"),
     OperatorDef("<", "Less than"),

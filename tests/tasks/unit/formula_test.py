@@ -7,30 +7,47 @@ import pytest
 from astropy import coordinates
 from astropy import units as u
 
-from app.lib import formula
+from app.lib import formula, structured_upload_formula
 
 
 def test_parse_validation_and_helpers() -> None:
-    assert formula.parse('col("ra") + 1 * arcmin').referenced_columns == frozenset({"ra"})
+    assert structured_upload_formula.referenced_columns(structured_upload_formula.parse('col("ra") + 1 * arcmin')) == {
+        "ra"
+    }
     with pytest.raises(formula.ExpressionSyntaxError, match="quotes for a string literal"):
         formula.parse("not_a_column + 1")
     assert formula.validate_expression("   ") == []
-    multiline = formula.parse('"SDSS J"\n+ zfill(str(floor(col("ra") / deg / 15)), 2)')
-    assert multiline.referenced_columns == frozenset({"ra"})
-    assert (
-        formula.value_to_str(formula.evaluate(multiline, {"ra": formula.column_quantity(195.0, "deg")})) == "SDSS J13"
-    )
+    with pytest.raises(formula.ExpressionSyntaxError, match="unknown function: col"):
+        formula.parse('col("ra")')
+    multiline = structured_upload_formula.parse('"SDSS J"\n+ zfill(str(floor(col("ra") / deg / 15)), 2)')
+    assert structured_upload_formula.referenced_columns(multiline) == {"ra"}
+    columns = {"ra": formula.column_quantity(195.0, "deg")}
+    assert formula.value_to_str(formula.evaluate(multiline, {"col": columns})) == "SDSS J13"
 
     class Model(pydantic.BaseModel):
-        source: formula.ExpressionStr
+        source: structured_upload_formula.ExpressionStr
 
     with pytest.raises(pydantic.ValidationError):
         Model(source="col(")
 
     value = formula.column_quantity(12.5, "mag")
     assert value.unit == u.Unit("") and value.value == pytest.approx(12.5)
-    help_text = formula.expression_syntax_help()
+    help_text = structured_upload_formula.expression_syntax_help()
     assert "`deg`" in help_text and '`col("name")`' in help_text and "`where(cond, then, else)`" in help_text
+    assert 'col("name")' not in formula.expression_syntax_help()
+
+
+def test_evaluate_uses_the_same_field_lookup_for_columns_and_record_fields() -> None:
+    fields = {"z": np.array([0.01, 0.02])}
+    upload = structured_upload_formula.parse('col("z") > 0.01')
+    crossmatch = formula.parse('record("z") > 0.01', lookup_fields={"record": fields.keys()})
+
+    assert upload.referenced_fields == {("col", "z")}
+    assert crossmatch.referenced_fields == {("record", "z")}
+    assert np.array_equal(
+        formula.evaluate(upload, {"col": fields}),
+        formula.evaluate(crossmatch, {"record": fields}),
+    )
 
 
 @pytest.mark.parametrize(
@@ -46,12 +63,41 @@ def test_parse_validation_and_helpers() -> None:
 )
 def test_evaluate_cases(source: str, columns: dict[str, tuple[str, float]], check: Callable[[Any], bool]) -> None:
     namespace = {name: formula.column_quantity(value, unit) for name, (unit, value) in columns.items()}
-    assert check(formula.evaluate(formula.parse(source), namespace))
+    assert check(formula.evaluate(structured_upload_formula.parse(source), {"col": namespace}))
 
 
 def _run(source: str, columns: dict[str, tuple[str, Any]] | None = None) -> Any:
     namespace = {name: formula.column_quantity(value, unit) for name, (unit, value) in (columns or {}).items()}
-    return formula.evaluate(formula.parse(source), namespace)
+    return formula.evaluate(structured_upload_formula.parse(source), {"col": namespace})
+
+
+def test_separation_handles_units_wraparound_and_missing_coordinates() -> None:
+    result = _run(
+        'separation(col("ra"), 0, 0.1 * deg, 0)',
+        {"ra": ("deg", [359.9, 0.1, np.nan])},
+    )
+    assert result.to_value(u.Unit("deg"))[:2] == pytest.approx([0.2, 0])
+    assert _run(
+        'isfinite(separation(col("ra"), 0, 0.1 * deg, 0))',
+        {"ra": ("deg", [359.9, np.nan])},
+    ).tolist() == [True, False]
+
+
+def test_chi_squared_functions_handle_units_broadcasting_and_invalid_values() -> None:
+    residuals = _run(
+        'chi_squared_term(col("residual"), 1 * arcsec, col("uncertainty"))',
+        {"residual": ("arcsec", [2, 2]), "uncertainty": ("deg", [1 / 3600, 0])},
+    )
+    np.testing.assert_allclose(residuals, [2, np.nan])
+
+    coordinates = _run(
+        'coordinates_chi_squared(col("ra"), col("dec"), 3 * arcsec, 3 * arcsec, 0, 0, 3 * arcsec, 3 * arcsec)',
+        {"ra": ("deg", [359.999, 0]), "dec": ("deg", [0, 91])},
+    )
+    np.testing.assert_allclose(coordinates, [0.72, np.nan])
+
+    probabilities = _run('chi_squared_sf(2, col("dof"))', {"dof": ("", [0, 1, 2, 3, 1.5, 4])})
+    np.testing.assert_allclose(probabilities, [np.nan, 0.1572992071, 0.3678794412, 0.5724067045, np.nan, np.nan])
 
 
 TEXT = {"t": ("", ["E", "S0", "Sb", "E"]), "name": ("", ["NGC 1", " ngc 22 ", "IC 5", "NGC 100"])}

@@ -8,6 +8,7 @@ from numpy.typing import NDArray
 class RuleDep(Enum):
     COORDINATES = "coordinates"
     NAME = "name"
+    DESIGNATIONS = "designations"
     CLAIMED_PGC = "claimed_pgc"
     REDSHIFT = "redshift"
     NATURE = "nature"
@@ -36,6 +37,8 @@ class PairBatch:
         candidate_redshift_error: NDArray[np.float64] | None = None,
         record_type: NDArray[np.str_] | None = None,
         candidate_type: NDArray[np.str_] | None = None,
+        record_name: NDArray[np.str_] | None = None,
+        candidate_name: NDArray[np.str_] | None = None,
     ) -> None:
         self.record_ids = record_ids
         self.candidate_pgcs = candidate_pgcs
@@ -56,6 +59,8 @@ class PairBatch:
         self.candidate_redshift_error = candidate_redshift_error
         self.record_type = record_type
         self.candidate_type = candidate_type
+        self.record_name = record_name
+        self.candidate_name = candidate_name
 
     def __len__(self) -> int:
         return len(self.record_ids)

@@ -6,7 +6,7 @@ import pytest
 import structlog
 
 from app.catalogs import layer0, layer1
-from app.lib import formula
+from app.lib import structured_upload_formula
 from app.lib.storage import postgres
 from app.specs import adminapi as spec
 from app.tasks import structured_upload
@@ -107,12 +107,12 @@ def _evaluate(
     rows: list[dict[str, Any]],
     column_units: dict[str, str] | None = None,
 ) -> tuple[list[int], list[list[Any]]]:
-    return formula.evaluate_batch(
+    return structured_upload_formula.evaluate_batch(
         rows,
         [f.name for f in fields],
         expressions,
-        {n: formula.parse(s) for n, s in expressions.items()},
-        {f.name: formula.OutputField(f.name, f.data_type.value, f.unit) for f in fields},
+        {n: structured_upload_formula.parse(s) for n, s in expressions.items()},
+        {f.name: structured_upload_formula.OutputField(f.name, f.data_type.value, f.unit) for f in fields},
         column_units or {},
         layer0.INTERNAL_ID_COLUMN_NAME,
     )
