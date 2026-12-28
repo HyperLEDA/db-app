@@ -361,7 +361,12 @@ class TableUploadManager:
                     crossmatch=spec.RecordCrossmatchInfo(
                         triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
                         candidates=_crossmatch_candidates(
-                            rec.crossmatch_candidates, comparison_objects, ir, redshift, candidate_photometry
+                            rec.crossmatch_candidates,
+                            comparison_objects,
+                            ir,
+                            redshift,
+                            nr.type_name if nr else None,
+                            candidate_photometry,
                         ),
                     ),
                     catalogs=spec.RecordCatalogValues(
@@ -417,6 +422,7 @@ def _crossmatch_candidates(
     objects: dict[int, model.Layer2Object],
     record_icrs: model.ICRSRecord | None,
     record_redshift: spec.RecordRedshiftCatalog | None,
+    record_nature: str | None,
     photometry: dict[int, list[spec.RecordPhotometryMeasurement]],
 ) -> list[spec.RecordCrossmatchCandidate]:
     candidates: list[spec.RecordCrossmatchCandidate] = []
@@ -427,7 +433,7 @@ def _crossmatch_candidates(
             spec.RecordCrossmatchCandidate(
                 pgc=pgc,
                 comparison=comparison,
-                statistics=_candidate_statistics(record_icrs, record_redshift, comparison),
+                statistics=_candidate_statistics(record_icrs, record_redshift, record_nature, comparison),
             )
         )
     return candidates
@@ -436,6 +442,7 @@ def _crossmatch_candidates(
 def _candidate_statistics(
     record_icrs: model.ICRSRecord | None,
     record_redshift: spec.RecordRedshiftCatalog | None,
+    record_nature: str | None,
     comparison: spec.RecordCrossmatchCandidateComparison,
 ) -> spec.RecordCrossmatchCandidate.Statistics:
     chi_squared: dict[str, float] = {}
@@ -453,21 +460,39 @@ def _candidate_statistics(
         if redshift is not None:
             chi_squared["redshift"] = redshift
 
-    if not chi_squared:
-        return spec.RecordCrossmatchCandidate.Statistics(p=None, chi_squared_total=None, chi_squared={})
+    nature_penalty = _nature_penalty(record_nature, comparison.nature.type_name if comparison.nature else None)
+    if nature_penalty:
+        chi_squared["nature"] = nature_penalty
 
-    total = sum(chi_squared.values())
-    # Coordinates contribute two degrees of freedom and redshift contributes one.
+    total = sum(chi_squared.values()) if chi_squared else None
+    has_coordinates = "coordinates" in chi_squared
+    has_redshift = "redshift" in chi_squared
+    if total is None or not (has_coordinates or has_redshift):
+        return spec.RecordCrossmatchCandidate.Statistics(p=None, chi_squared_total=total, chi_squared=chi_squared)
+
+    # Nature shifts the score without adding a degree of freedom.
     half_chi_squared = total / 2
-    if "coordinates" not in chi_squared:
+    if not has_coordinates:
         p = math.erfc(math.sqrt(half_chi_squared))
-    elif "redshift" not in chi_squared:
+    elif not has_redshift:
         p = math.exp(-half_chi_squared)
     else:
         p = math.erfc(math.sqrt(half_chi_squared)) + 2 * math.exp(-half_chi_squared) * math.sqrt(
             half_chi_squared / math.pi
         )
     return spec.RecordCrossmatchCandidate.Statistics(p=p, chi_squared_total=total, chi_squared=chi_squared)
+
+
+def _nature_penalty(record_type: str | None, candidate_type: str | None) -> float:
+    group_types = {"ClG", "M2", "M3", "M+"}
+    if (record_type in group_types) != (candidate_type in group_types):
+        return 25.0
+    galaxy_types = {"G", "ext"}
+    if (record_type == "*" and candidate_type in galaxy_types) or (
+        candidate_type == "*" and record_type in galaxy_types
+    ):
+        return 4.0
+    return 0.0
 
 
 def _coordinates_chi_squared(record: model.ICRSRecord, candidate: spec.RecordICRSCatalog) -> float | None:

@@ -387,7 +387,7 @@ def test_get_records_returns_records_with_pgc(
             original_data={"name": "A"},
             pgc=1001,
             triage_status="resolved",
-            crossmatch_candidates=[1001, 1002, 1003, 1004],
+            crossmatch_candidates=[1001, 1002, 1003, 1004, 1005, 1006],
             table_name="t",
         ),
         model.TableRecord(
@@ -406,6 +406,9 @@ def test_get_records_returns_records_with_pgc(
     repo.get_redshift_records.side_effect = lambda record_ids: [
         model.RedshiftRecord(cz=3020.0, e_cz=10.0) if record_id == 1 else None for record_id in record_ids
     ]
+    repo.get_nature_records.side_effect = lambda record_ids: [
+        model.NatureRecord(type_name="G") if record_id == 1 else None for record_id in record_ids
+    ]
     candidate = model.Layer2Object(
         pgc=1001,
         name="NGC 1",
@@ -421,6 +424,8 @@ def test_get_records_returns_records_with_pgc(
         1001: candidate,
         1002: dataclasses.replace(candidate, pgc=1002, e_cz=0.0),
         1003: dataclasses.replace(candidate, pgc=1003, e_ra=0.0),
+        1005: dataclasses.replace(candidate, pgc=1005, type_name="ClG", e_ra=0.0, e_cz=0.0),
+        1006: dataclasses.replace(candidate, pgc=1006, type_name="*"),
     }
 
     request = adminapi.GetRecordsRequest(table_name="t", page=0, page_size=25)
@@ -433,7 +438,7 @@ def test_get_records_returns_records_with_pgc(
     assert response.records[0].original_data == {"name": "A"}
     assert response.records[0].pgc == 1001
     assert response.records[0].crossmatch.triage_status == adminapi.CrossmatchTriageStatus.RESOLVED
-    assert repo.get_layer2_objects.call_args.args[0] == [1001, 1002, 1003, 1004]
+    assert repo.get_layer2_objects.call_args.args[0] == [1001, 1002, 1003, 1004, 1005, 1006]
     comparison = response.records[0].crossmatch.candidates[0].comparison
     assert response.records[0].crossmatch.candidates[0].pgc == 1001
     assert comparison.designation == adminapi.RecordDesignationCatalog(name="NGC 1")
@@ -462,6 +467,12 @@ def test_get_records_returns_records_with_pgc(
         "chi_squared": pytest.approx({"redshift": 2.0}),
     }
     assert candidates[3]["statistics"] == {"p": None, "chi_squared_total": None, "chi_squared": {}}
+    assert candidates[4]["statistics"] == {"p": None, "chi_squared_total": 25.0, "chi_squared": {"nature": 25.0}}
+    assert candidates[5]["statistics"] == {
+        "p": pytest.approx(0.0896625040),
+        "chi_squared_total": pytest.approx(6.5),
+        "chi_squared": pytest.approx({"coordinates": 0.5, "redshift": 2.0, "nature": 4.0}),
+    }
     assert response.records[1].id == 2
     assert response.records[1].original_data == {"name": "B"}
     assert response.records[1].pgc == 1002
