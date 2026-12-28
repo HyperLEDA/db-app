@@ -1,3 +1,4 @@
+import dataclasses
 import uuid
 from contextlib import contextmanager
 from unittest import mock
@@ -386,7 +387,7 @@ def test_get_records_returns_records_with_pgc(
             original_data={"name": "A"},
             pgc=1001,
             triage_status="resolved",
-            crossmatch_candidates=[1001],
+            crossmatch_candidates=[1001, 1002, 1003, 1004],
             table_name="t",
         ),
         model.TableRecord(
@@ -399,21 +400,27 @@ def test_get_records_returns_records_with_pgc(
         ),
     ]
     repo.get_icrs_records.side_effect = lambda record_ids: [
-        model.ICRSRecord(ra=10.0, e_ra=0.001, dec=20.0, e_dec=0.001) if record_id == 1 else None
+        model.ICRSRecord(ra=359.999, e_ra=0.001, dec=60.0, e_dec=0.001) if record_id == 1 else None
         for record_id in record_ids
     ]
+    repo.get_redshift_records.side_effect = lambda record_ids: [
+        model.RedshiftRecord(cz=3020.0, e_cz=10.0) if record_id == 1 else None for record_id in record_ids
+    ]
+    candidate = model.Layer2Object(
+        pgc=1001,
+        name="NGC 1",
+        type_name="G",
+        ra=0.001,
+        e_ra=0.001,
+        dec=60.0,
+        e_dec=0.0002,
+        cz=3000.0,
+        e_cz=10.0,
+    )
     repo.get_layer2_objects.return_value = {
-        1001: model.Layer2Object(
-            pgc=1001,
-            name="NGC 1",
-            type_name="G",
-            ra=10.1,
-            e_ra=0.0001,
-            dec=20.0,
-            e_dec=0.0002,
-            cz=3000.0,
-            e_cz=10.0,
-        )
+        1001: candidate,
+        1002: dataclasses.replace(candidate, pgc=1002, e_cz=0.0),
+        1003: dataclasses.replace(candidate, pgc=1003, e_ra=0.0),
     }
 
     request = adminapi.GetRecordsRequest(table_name="t", page=0, page_size=25)
@@ -426,17 +433,35 @@ def test_get_records_returns_records_with_pgc(
     assert response.records[0].original_data == {"name": "A"}
     assert response.records[0].pgc == 1001
     assert response.records[0].crossmatch.triage_status == adminapi.CrossmatchTriageStatus.RESOLVED
-    assert repo.get_layer2_objects.call_args.args[0] == [1001]
+    assert repo.get_layer2_objects.call_args.args[0] == [1001, 1002, 1003, 1004]
     comparison = response.records[0].crossmatch.candidates[0].comparison
     assert response.records[0].crossmatch.candidates[0].pgc == 1001
     assert comparison.designation == adminapi.RecordDesignationCatalog(name="NGC 1")
-    assert comparison.icrs == adminapi.RecordICRSCatalog(ra=10.1, ra_error=0.0001, dec=20.0, dec_error=0.0002)
+    assert comparison.icrs == adminapi.RecordICRSCatalog(ra=0.001, ra_error=0.001, dec=60.0, dec_error=0.0002)
     assert comparison.nature == adminapi.RecordNatureCatalog(type_name="G")
     assert comparison.redshift == adminapi.RecordRedshiftCatalog(
         z=astronomy.heliocentric_cz_to_z(3000.0 * units.Unit("km/s")),
         z_error=astronomy.heliocentric_cz_to_z(10.0 * units.Unit("km/s")),
     )
-    assert comparison.separation == pytest.approx(angular_distance_deg(10.0, 20.0, 10.1, 20.0) * 3600.0)
+    assert comparison.separation == pytest.approx(angular_distance_deg(359.999, 60.0, 0.001, 60.0) * 3600.0)
+
+    candidates = response.model_dump(mode="json")["records"][0]["crossmatch"]["candidates"]
+    assert candidates[0]["statistics"] == {
+        "p": pytest.approx(0.4752910833),
+        "chi_squared_total": pytest.approx(2.5),
+        "chi_squared": pytest.approx({"coordinates": 0.5, "redshift": 2.0}),
+    }
+    assert candidates[1]["statistics"] == {
+        "p": pytest.approx(0.7788007831),
+        "chi_squared_total": pytest.approx(0.5),
+        "chi_squared": pytest.approx({"coordinates": 0.5}),
+    }
+    assert candidates[2]["statistics"] == {
+        "p": pytest.approx(0.1572992071),
+        "chi_squared_total": pytest.approx(2.0),
+        "chi_squared": pytest.approx({"redshift": 2.0}),
+    }
+    assert candidates[3]["statistics"] == {"p": None, "chi_squared_total": None, "chi_squared": {}}
     assert response.records[1].id == 2
     assert response.records[1].original_data == {"name": "B"}
     assert response.records[1].pgc == 1002
