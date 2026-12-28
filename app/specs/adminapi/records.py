@@ -68,11 +68,18 @@ class RecordNatureCatalog(pydantic.BaseModel):
     type_name: str
 
 
+class RecordPhotometryMeasurement(pydantic.BaseModel):
+    wavelength: float
+    mag: float
+    e_mag: float | None
+
+
 class RecordCatalogValues(pydantic.BaseModel):
     designation: RecordDesignationCatalog | None
     icrs: RecordICRSCatalog | None
     redshift: RecordRedshiftCatalog | None
     nature: RecordNatureCatalog | None
+    photometry: list[RecordPhotometryMeasurement] = pydantic.Field(default_factory=list)
 
 
 class RecordCrossmatchCandidateComparison(pydantic.BaseModel):
@@ -81,6 +88,7 @@ class RecordCrossmatchCandidateComparison(pydantic.BaseModel):
     redshift: RecordRedshiftCatalog | None
     nature: RecordNatureCatalog | None
     separation: float | None
+    photometry: list[RecordPhotometryMeasurement] = pydantic.Field(default_factory=list)
 
 
 class RecordCrossmatchCandidate(pydantic.BaseModel):
