@@ -54,6 +54,8 @@ def pair_copy_types(deps: frozenset[base.RuleDep]) -> list[str]:
         col_types.extend(["float8", "float8", "float8", "float8"])
     if base.RuleDep.NATURE in deps:
         col_types.extend(["text", "text"])
+    if base.RuleDep.DESIGNATIONS in deps:
+        col_types.extend(["text", "text"])
     return col_types
 
 
@@ -77,7 +79,7 @@ def _selects_and_joins(
     ]
     joins: list[sql.Composable] = []
 
-    if base.RuleDep.COORDINATES in deps or base.RuleDep.NAME in deps or base.RuleDep.NATURE in deps:
+    if deps & {base.RuleDep.COORDINATES, base.RuleDep.NAME, base.RuleDep.NATURE, base.RuleDep.DESIGNATIONS}:
         joins.append(sql.SQL("LEFT JOIN layer2.objects l2 ON l2.pgc = c.pgc"))
 
     if base.RuleDep.COORDINATES in deps:
@@ -151,6 +153,26 @@ def _selects_and_joins(
             ]
         )
         joins.append(sql.SQL("LEFT JOIN nature.data n ON n.record_id = c.record_id"))
+
+    if base.RuleDep.DESIGNATIONS in deps:
+        selects.extend(
+            [
+                _agg(sql.SQL("record_design.design::text"), "record_name", grouped=grouped),
+                _agg(sql.SQL("l2.name::text"), "candidate_name", grouped=grouped),
+            ]
+        )
+        joins.append(
+            sql.SQL(
+                """
+                LEFT JOIN LATERAL (
+                    SELECT design FROM designation.data
+                    WHERE record_id = c.record_id
+                    ORDER BY design
+                    LIMIT 1
+                ) record_design ON c.pgc IS NOT NULL
+                """
+            )
+        )
 
     return selects, joins, grouped
 
@@ -313,6 +335,8 @@ def tuples_to_pair_batch(pair_rows: Sequence[PairTuple], deps: frozenset[base.Ru
             candidate_redshift_error=empty_f64 if base.RuleDep.REDSHIFT in deps else None,
             record_type=empty_str if base.RuleDep.NATURE in deps else None,
             candidate_type=empty_str if base.RuleDep.NATURE in deps else None,
+            record_name=empty_str if base.RuleDep.DESIGNATIONS in deps else None,
+            candidate_name=empty_str if base.RuleDep.DESIGNATIONS in deps else None,
         )
 
     record_ids = np.array([int(row[0]) for row in pair_rows], dtype=np.int64)
@@ -364,12 +388,15 @@ def tuples_to_pair_batch(pair_rows: Sequence[PairTuple], deps: frozenset[base.Ru
     record_type: npt.NDArray[np.str_] | None = None
     candidate_type: npt.NDArray[np.str_] | None = None
     if base.RuleDep.NATURE in deps:
-        record_type = np.array(["" if row[col] is None else str(row[col]) for row in pair_rows], dtype=np.str_)
-        candidate_type = np.array(
-            ["" if row[col + 1] is None else str(row[col + 1]) for row in pair_rows],
-            dtype=np.str_,
-        )
+        record_type = _text_column(pair_rows, col)
+        candidate_type = _text_column(pair_rows, col + 1)
         col += 2
+
+    record_name: npt.NDArray[np.str_] | None = None
+    candidate_name: npt.NDArray[np.str_] | None = None
+    if base.RuleDep.DESIGNATIONS in deps:
+        record_name = _text_column(pair_rows, col)
+        candidate_name = _text_column(pair_rows, col + 1)
 
     return base.PairBatch(
         record_ids,
@@ -391,8 +418,14 @@ def tuples_to_pair_batch(pair_rows: Sequence[PairTuple], deps: frozenset[base.Ru
         candidate_redshift_error=candidate_redshift_error,
         record_type=record_type,
         candidate_type=candidate_type,
+        record_name=record_name,
+        candidate_name=candidate_name,
     )
 
 
 def _float_column(pair_rows: Sequence[PairTuple], index: int) -> npt.NDArray[np.float64]:
     return np.array([np.nan if row[index] is None else float(row[index]) for row in pair_rows], dtype=np.float64)
+
+
+def _text_column(pair_rows: Sequence[PairTuple], index: int) -> npt.NDArray[np.str_]:
+    return np.array(["" if row[index] is None else str(row[index]) for row in pair_rows], dtype=np.str_)

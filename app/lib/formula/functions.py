@@ -221,6 +221,15 @@ def _coord_angle(value: object, name: str, *, hours_as_hourangle: bool) -> u.Qua
     return _as_angle(value, u.Unit("deg"))
 
 
+def _separation(ra1: object, dec1: object, ra2: object, dec2: object) -> u.Quantity:
+    return coordinates.angular_separation(
+        _coord_angle(ra1, "ra1", hours_as_hourangle=True),
+        _coord_angle(dec1, "dec1", hours_as_hourangle=False),
+        _coord_angle(ra2, "ra2", hours_as_hourangle=True),
+        _coord_angle(dec2, "dec2", hours_as_hourangle=False),
+    )
+
+
 def _parse_coord_frame(frame: object) -> str | coordinates.BaseCoordinateFrame:
     if not isinstance(frame, str):
         raise TypeError(f"frame expected a string, got {type(frame).__name__}")
@@ -353,6 +362,7 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
         placeholder="${1:cond}, ${2:then}, ${3:else}",
     ),
     FunctionDef("abs", "Absolute value", _math(np.abs)),
+    FunctionDef("isfinite", "True where the value is finite", np.isfinite),
     FunctionDef("floor", "Round down to an integer, keeping units", _math(np.floor)),
     FunctionDef("ceil", "Round up to an integer, keeping units", _math(np.ceil)),
     FunctionDef(
@@ -451,6 +461,12 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
         "Slow on text, parses each value separately. Prefer numeric columns with units, "
         'e.g. col("ra") or col("ra_h") / unit("h") * 15 * deg',
         _to_deg,
+    ),
+    FunctionDef(
+        "separation",
+        "Angular separation between two positions in the same frame; dimensionless inputs are degrees",
+        _separation,
+        placeholder="${1:ra1}, ${2:dec1}, ${3:ra2}, ${4:dec2}",
     ),
     FunctionDef(
         "to_icrs_ra",

@@ -1,4 +1,5 @@
 import ast
+from collections.abc import Mapping, Set
 from dataclasses import asdict, dataclass
 from typing import Annotated, final
 
@@ -7,6 +8,30 @@ from pydantic_core import PydanticCustomError
 
 from app.lib.formula.constants import NAMED_CONSTANTS
 from app.lib.formula.functions import COL_FUNCTION, FUNCTIONS
+
+_RESTRICTED_NODES = (
+    ast.Constant,
+    ast.Call,
+    ast.Name,
+    ast.Load,
+    ast.BinOp,
+    ast.UnaryOp,
+    ast.Compare,
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Div,
+    ast.Mod,
+    ast.Pow,
+    ast.UAdd,
+    ast.USub,
+    ast.Eq,
+    ast.NotEq,
+    ast.Lt,
+    ast.LtE,
+    ast.Gt,
+    ast.GtE,
+)
 
 
 @final
@@ -67,57 +92,63 @@ def _from_node(node: ast.AST, message: str) -> ExpressionDiagnostic:
     )
 
 
-def _column_from_call(node: ast.Call) -> str | None:
-    if not isinstance(node.func, ast.Name) or node.func.id != COL_FUNCTION.name:
-        return None
+def _literal_lookup_arg(node: ast.Call, name: str) -> str:
     if node.keywords or len(node.args) != 1:
-        raise ValueError(f"{COL_FUNCTION.name}() takes exactly one string argument")
+        raise ValueError(f"{name}() takes exactly one string argument")
     arg = node.args[0]
     if not isinstance(arg, ast.Constant) or not isinstance(arg.value, str):
-        raise ValueError(f"{COL_FUNCTION.name}() argument must be a string literal")
+        raise ValueError(f"{name}() argument must be a string literal")
     return arg.value
 
 
-def _is_known_name(name: str) -> bool:
-    return any(constant.name == name for constant in NAMED_CONSTANTS) or any(fn.name == name for fn in FUNCTIONS)
+def _collect_diagnostics(
+    root: ast.AST,
+    lookup_fields: Mapping[str, Set[str]] | None,
+) -> tuple[frozenset[str], list[ExpressionDiagnostic]]:
+    columns: set[str] = set()
+    diagnostics: list[ExpressionDiagnostic] = []
+    functions = {fn.name for fn in FUNCTIONS}
+    names = {constant.name for constant in NAMED_CONSTANTS}
+    lookups = {COL_FUNCTION.name: None} if lookup_fields is None else lookup_fields
+    if lookup_fields is None:
+        names |= functions
 
-
-def _collect_diagnostics(node: ast.AST, columns: set[str], diagnostics: list[ExpressionDiagnostic]) -> None:
-    if isinstance(node, ast.Call):
-        _collect_call_diagnostics(node, columns, diagnostics)
-        return
-    if isinstance(node, ast.Name):
-        if not _is_known_name(node.id):
-            message = (
-                f"unknown name {node.id!r}; use {COL_FUNCTION.name}() for columns, "
-                "a predefined constant/function, or quotes for a string literal"
-            )
+    def visit(node: ast.AST) -> None:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if name in lookups:
+                try:
+                    field = _literal_lookup_arg(node, name)
+                    allowed_fields = lookups[name]
+                    if allowed_fields is None:
+                        columns.add(field)
+                    elif field not in allowed_fields:
+                        diagnostics.append(_from_node(node.args[0], f"unknown {name} field: {field!r}"))
+                except ValueError as exc:
+                    diagnostics.append(_from_node(node, str(exc)))
+                return
+            if name not in functions:
+                diagnostics.append(_from_node(node.func, f"unknown function: {name}"))
+            if node.keywords:
+                diagnostics.append(_from_node(node, "keyword arguments are not allowed"))
+            for arg in node.args:
+                visit(arg)
+            return
+        if isinstance(node, ast.Call):
+            diagnostics.append(_from_node(node.func, "only simple function calls are allowed"))
+        if isinstance(node, ast.Name) and node.id not in names:
+            message = f"unknown name {node.id!r}"
+            if lookup_fields is None:
+                message += (
+                    f"; use {COL_FUNCTION.name}() for columns, "
+                    "a predefined constant/function, or quotes for a string literal"
+                )
             diagnostics.append(_from_node(node, message))
-        return
-    for child in ast.iter_child_nodes(node):
-        _collect_diagnostics(child, columns, diagnostics)
-
-
-def _collect_call_diagnostics(node: ast.Call, columns: set[str], diagnostics: list[ExpressionDiagnostic]) -> None:
-    try:
-        column = _column_from_call(node)
-    except ValueError as e:
-        diagnostics.append(_from_node(node, str(e)))
-        return
-    if column is not None:
-        columns.add(column)
-        return
-    if not isinstance(node.func, ast.Name):
-        diagnostics.append(_from_node(node.func, "only simple function calls are allowed"))
         for child in ast.iter_child_nodes(node):
-            _collect_diagnostics(child, columns, diagnostics)
-        return
-    if all(fn.name != node.func.id for fn in FUNCTIONS):
-        diagnostics.append(_from_node(node.func, f"unknown function: {node.func.id}"))
-    if node.keywords:
-        diagnostics.append(_from_node(node, "keyword arguments are not allowed"))
-    for arg in node.args:
-        _collect_diagnostics(arg, columns, diagnostics)
+            visit(child)
+
+    visit(root)
+    return frozenset(columns), diagnostics
 
 
 def _parse_expression_ast(source: str) -> tuple[ast.AST | None, SyntaxError | None]:
@@ -132,7 +163,21 @@ def _parse_expression_ast(source: str) -> tuple[ast.AST | None, SyntaxError | No
             return None, wrapped
 
 
-def diagnose_expression(source: str) -> tuple[ast.AST | None, frozenset[str], list[ExpressionDiagnostic]]:
+def _restricted_syntax_diagnostic(node: ast.AST) -> ExpressionDiagnostic | None:
+    if not isinstance(node, _RESTRICTED_NODES):
+        return _from_node(node, f"{type(node).__name__} is not allowed in this expression")
+    if isinstance(node, ast.Constant) and type(node.value) not in {bool, int, float, str}:
+        return _from_node(node, "expected a number, string, or boolean literal")
+    if isinstance(node, ast.Compare) and len(node.ops) > 1:
+        return _from_node(node, "combine comparisons with and_()")
+    return None
+
+
+def diagnose_expression(
+    source: str,
+    *,
+    lookup_fields: Mapping[str, Set[str]] | None = None,
+) -> tuple[ast.AST | None, frozenset[str], list[ExpressionDiagnostic]]:
     tree, syntax_error = _parse_expression_ast(source)
     if tree is None:
         message = (
@@ -141,10 +186,12 @@ def diagnose_expression(source: str) -> tuple[ast.AST | None, frozenset[str], li
             else ExpressionDiagnostic("invalid expression", 1, 1, 1, 2)
         )
         return None, frozenset(), [message]
-    columns: set[str] = set()
-    diagnostics: list[ExpressionDiagnostic] = []
-    _collect_diagnostics(tree.body, columns, diagnostics)
-    return tree, frozenset(columns), diagnostics
+    if lookup_fields is not None:
+        for node in ast.walk(tree.body):
+            if diagnostic := _restricted_syntax_diagnostic(node):
+                return tree, frozenset(), [diagnostic]
+    columns, diagnostics = _collect_diagnostics(tree.body, lookup_fields)
+    return tree, columns, diagnostics
 
 
 def validate_expression(source: str) -> list[ExpressionDiagnostic]:

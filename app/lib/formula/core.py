@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from types import CodeType
 from typing import final
@@ -18,8 +18,12 @@ class Expression:
     code: CodeType
 
 
-def parse(source: str) -> Expression:
-    tree, referenced_columns, diagnostics = diagnose_expression(source.strip())
+def parse(
+    source: str,
+    *,
+    lookup_fields: Mapping[str, Set[str]] | None = None,
+) -> Expression:
+    tree, referenced_columns, diagnostics = diagnose_expression(source.strip(), lookup_fields=lookup_fields)
     if tree is None or diagnostics:
         message = diagnostics[0].message if diagnostics else "invalid expression"
         raise ExpressionSyntaxError(message)
@@ -27,8 +31,8 @@ def parse(source: str) -> Expression:
     return Expression(referenced_columns=referenced_columns, code=code)
 
 
-def evaluate(expression: Expression, columns: Mapping[str, Value]) -> Value:
+def evaluate(expression: Expression, lookups: Mapping[str, Mapping[str, Value]]) -> Value:
     try:
-        return eval(expression.code, build_namespace(columns))  # noqa: S307
-    except (KeyError, NameError, TypeError, ValueError, ZeroDivisionError, u.UnitsError) as e:
+        return eval(expression.code, build_namespace(lookups))  # noqa: S307
+    except (KeyError, NameError, TypeError, ValueError, ArithmeticError, u.UnitsError) as e:
         raise ExpressionEvaluationError(str(e)) from e

@@ -17,9 +17,8 @@ def test_parse_validation_and_helpers() -> None:
     assert formula.validate_expression("   ") == []
     multiline = formula.parse('"SDSS J"\n+ zfill(str(floor(col("ra") / deg / 15)), 2)')
     assert multiline.referenced_columns == frozenset({"ra"})
-    assert (
-        formula.value_to_str(formula.evaluate(multiline, {"ra": formula.column_quantity(195.0, "deg")})) == "SDSS J13"
-    )
+    columns = {"ra": formula.column_quantity(195.0, "deg")}
+    assert formula.value_to_str(formula.evaluate(multiline, {"col": columns})) == "SDSS J13"
 
     class Model(pydantic.BaseModel):
         source: formula.ExpressionStr
@@ -31,6 +30,17 @@ def test_parse_validation_and_helpers() -> None:
     assert value.unit == u.Unit("") and value.value == pytest.approx(12.5)
     help_text = formula.expression_syntax_help()
     assert "`deg`" in help_text and '`col("name")`' in help_text and "`where(cond, then, else)`" in help_text
+
+
+def test_evaluate_uses_the_same_field_lookup_for_columns_and_record_fields() -> None:
+    fields = {"z": np.array([0.01, 0.02])}
+    upload = formula.parse('col("z") > 0.01')
+    crossmatch = formula.parse('record("z") > 0.01', lookup_fields={"record": fields.keys()})
+
+    assert np.array_equal(
+        formula.evaluate(upload, {"col": fields}),
+        formula.evaluate(crossmatch, {"record": fields}),
+    )
 
 
 @pytest.mark.parametrize(
@@ -46,12 +56,24 @@ def test_parse_validation_and_helpers() -> None:
 )
 def test_evaluate_cases(source: str, columns: dict[str, tuple[str, float]], check: Callable[[Any], bool]) -> None:
     namespace = {name: formula.column_quantity(value, unit) for name, (unit, value) in columns.items()}
-    assert check(formula.evaluate(formula.parse(source), namespace))
+    assert check(formula.evaluate(formula.parse(source), {"col": namespace}))
 
 
 def _run(source: str, columns: dict[str, tuple[str, Any]] | None = None) -> Any:
     namespace = {name: formula.column_quantity(value, unit) for name, (unit, value) in (columns or {}).items()}
-    return formula.evaluate(formula.parse(source), namespace)
+    return formula.evaluate(formula.parse(source), {"col": namespace})
+
+
+def test_separation_handles_units_wraparound_and_missing_coordinates() -> None:
+    result = _run(
+        'separation(col("ra"), 0, 0.1 * deg, 0)',
+        {"ra": ("deg", [359.9, 0.1, np.nan])},
+    )
+    assert result.to_value(u.Unit("deg"))[:2] == pytest.approx([0.2, 0])
+    assert _run(
+        'isfinite(separation(col("ra"), 0, 0.1 * deg, 0))',
+        {"ra": ("deg", [359.9, np.nan])},
+    ).tolist() == [True, False]
 
 
 TEXT = {"t": ("", ["E", "S0", "Sb", "E"]), "name": ("", ["NGC 1", " ngc 22 ", "IC 5", "NGC 100"])}

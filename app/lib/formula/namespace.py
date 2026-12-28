@@ -6,10 +6,10 @@ from app.lib.formula.operators import OPERATORS
 from app.lib.formula.values import Value
 
 
-def build_namespace(columns: Mapping[str, Value]) -> dict[str, object]:
+def build_namespace(lookups: Mapping[str, Mapping[str, Value]]) -> dict[str, object]:
     return {
+        **{name: fields.__getitem__ for name, fields in lookups.items()},
         "__builtins__": {},
-        COL_FUNCTION.name: lambda name: columns[name],
         **{constant.name: constant.value for constant in NAMED_CONSTANTS},
         **{fn.name: fn.impl for fn in FUNCTIONS if fn.impl is not None},
     }

@@ -98,7 +98,7 @@ def _evaluate_numeric(
     size = len(rows)
     try:
         with np.errstate(all="ignore"):
-            quantity = _as_quantity(core.evaluate(expression, columns))
+            quantity = _as_quantity(core.evaluate(expression, {"col": columns}))
     except (errors.ExpressionEvaluationError, ValueError, u.UnitConversionError) as e:
         raise RuntimeError(
             f"failed to evaluate {field.name!r} ({source!r}){_context(expression, column_units)}: {e}"
@@ -151,7 +151,7 @@ def _evaluate_text(
 ) -> list[str]:
     try:
         with np.errstate(all="ignore"):
-            return values.value_to_str_list(core.evaluate(expression, columns), size)
+            return values.value_to_str_list(core.evaluate(expression, {"col": columns}), size)
     except (errors.ExpressionEvaluationError, ValueError, TypeError) as e:
         raise RuntimeError(
             f"failed to evaluate {field.name!r} ({source!r}){_context(expression, column_units)}: {e}"

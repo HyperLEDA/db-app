@@ -120,12 +120,29 @@ def test_submit_crossmatch_v2_skips_manual_choices(
     assert _pgc(storage, record_id) is None
 
 
-def test_submit_crossmatch_v2_within_radius_rule(
-    pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"within_radius": {"radius_arcsec": 60}},
+        {
+            "custom": {
+                "expression": """
+                    and_(
+                        separation(record("ra"), record("dec"), candidate("ra"), candidate("dec")) <= 60 * arcsec,
+                        record("name") == candidate("name")
+                    )
+                """
+            }
+        },
+    ],
+)
+def test_submit_crossmatch_v2_within_radius(
+    pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch, rules: dict[str, dict[str, object]]
 ) -> None:
     storage = pg_storage.storage
     table_name = "submit_v2_radius"
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
+    storage.exec("INSERT INTO designation.data (record_id, design) VALUES (1, 'OTHER 1'), (1, 'NGC 1')")
     crossmatch_selection.write_candidate_rows(storage, [(1, [100]), (2, [100])])
     monkeypatch.setattr("prefect.artifacts.create_progress_artifact", lambda **_: UUID(int=1))
     monkeypatch.setattr("prefect.artifacts.update_progress_artifact", lambda **_: UUID(int=1))
@@ -137,7 +154,7 @@ def test_submit_crossmatch_v2_within_radius_rule(
             "batch_size": 10,
             "accept_mode": "exactly_one",
             "rules_mode": "and",
-            "rules": {"within_radius": {"radius_arcsec": 60}},
+            "rules": rules,
         },
     )
     task.prepare(tasks.Config(storage=pg_storage.config))
