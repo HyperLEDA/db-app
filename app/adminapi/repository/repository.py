@@ -15,6 +15,7 @@ from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
 from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
 from app.lib.storage import enums, postgres
+from app.specs import adminapi as spec
 
 
 @final
@@ -215,6 +216,31 @@ class Repository(postgres.TransactionalPGRepository):
 
     def get_layer2_objects(self, pgcs: Sequence[int]) -> dict[int, model.Layer2Object]:
         return self._layer0_records.get_layer2_objects(pgcs)
+
+    def get_photometry(
+        self, ids: Sequence[int], *, candidates: bool
+    ) -> dict[int, list[spec.RecordPhotometryMeasurement]]:
+        if not ids:
+            return {}
+        relation = "layer2.photometry" if candidates else "photometry.total"
+        key = "pgc" if candidates else "record_id"
+        rows = self._storage.query(
+            f"SELECT p.{key} AS id, b.waveref AS wavelength, p.mag, p.e_mag "
+            f"FROM {relation} AS p JOIN photometry.calib_bands AS cb ON p.band = cb.id "
+            f"JOIN photometry.bands AS b ON cb.band = b.id WHERE p.{key} = ANY(%s) "
+            "AND p.mag IS NOT NULL AND b.waveref > 0 ORDER BY b.waveref",
+            params=[list(ids)],
+        )
+        result: dict[int, list[spec.RecordPhotometryMeasurement]] = {}
+        for row in rows:
+            result.setdefault(int(row["id"]), []).append(
+                spec.RecordPhotometryMeasurement(
+                    wavelength=float(row["wavelength"]),
+                    mag=float(row["mag"]),
+                    e_mag=float(row["e_mag"]) if row["e_mag"] is not None else None,
+                )
+            )
+        return result
 
     def upsert_pgc(self, pgcs: dict[int, int | None]) -> None:
         return self._layer0_records.upsert_pgc(pgcs)

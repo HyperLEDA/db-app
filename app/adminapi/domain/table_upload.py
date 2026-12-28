@@ -324,12 +324,16 @@ class TableUploadManager:
             self._repo.get_layer2_objects,
             candidate_pgcs,
         )
+        photometry_task = catalog_errgr.run(self._repo.get_photometry, record_ids, candidates=False)
+        candidate_photometry_task = catalog_errgr.run(self._repo.get_photometry, candidate_pgcs, candidates=True)
         catalog_errgr.wait()
         designation_records = designation_task.result()
         icrs_records = icrs_task.result()
         redshift_records = redshift_task.result()
         nature_records = nature_task.result()
         comparison_objects = comparison_task.result()
+        photometry = photometry_task.result()
+        candidate_photometry = candidate_photometry_task.result()
 
         records_list: list[spec.Record] = []
         for rec, dr, ir, rr, nr in zip(
@@ -356,7 +360,9 @@ class TableUploadManager:
                     pgc=rec.pgc,
                     crossmatch=spec.RecordCrossmatchInfo(
                         triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
-                        candidates=_crossmatch_candidates(rec.crossmatch_candidates, comparison_objects, ir, redshift),
+                        candidates=_crossmatch_candidates(
+                            rec.crossmatch_candidates, comparison_objects, ir, redshift, candidate_photometry
+                        ),
                     ),
                     catalogs=spec.RecordCatalogValues(
                         designation=spec.RecordDesignationCatalog(name=dr.design) if dr else None,
@@ -370,6 +376,7 @@ class TableUploadManager:
                         else None,
                         redshift=redshift,
                         nature=spec.RecordNatureCatalog(type_name=nr.type_name) if nr else None,
+                        photometry=photometry.get(rec.id, []),
                     ),
                 )
             )
@@ -410,10 +417,12 @@ def _crossmatch_candidates(
     objects: dict[int, model.Layer2Object],
     record_icrs: model.ICRSRecord | None,
     record_redshift: spec.RecordRedshiftCatalog | None,
+    photometry: dict[int, list[spec.RecordPhotometryMeasurement]],
 ) -> list[spec.RecordCrossmatchCandidate]:
     candidates: list[spec.RecordCrossmatchCandidate] = []
     for pgc in pgcs:
         comparison = _candidate_comparison(objects.get(pgc), record_icrs)
+        comparison.photometry = photometry.get(pgc, [])
         candidates.append(
             spec.RecordCrossmatchCandidate(
                 pgc=pgc,
