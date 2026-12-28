@@ -13,6 +13,7 @@ from astroquery import nasa_ads as ads
 
 from app.adminapi import clients, model, repository
 from app.lib import astronomy, concurrency
+from app.lib.crossmatch import matching
 from app.lib.storage import enums, mapping, postgres
 from app.lib.web.errors import NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
@@ -299,6 +300,7 @@ class TableUploadManager:
         nature_object_types = {row["type_name"]: row["description"] for row in nature_object_types_rows}
 
         record_ids = [rec.id for rec in raw_records]
+        candidate_pgcs = sorted({pgc for rec in raw_records for pgc in rec.crossmatch_candidates})
 
         catalog_errgr = concurrency.ErrorGroup()
         designation_task = catalog_errgr.run(
@@ -317,11 +319,16 @@ class TableUploadManager:
             self._repo.get_nature_records,
             record_ids,
         )
+        comparison_task = catalog_errgr.run(
+            self._repo.get_layer2_objects,
+            candidate_pgcs,
+        )
         catalog_errgr.wait()
         designation_records = designation_task.result()
         icrs_records = icrs_task.result()
         redshift_records = redshift_task.result()
         nature_records = nature_task.result()
+        comparison_objects = comparison_task.result()
 
         records_list = [
             spec.Record(
@@ -331,7 +338,7 @@ class TableUploadManager:
                 pgc=rec.pgc,
                 crossmatch=spec.RecordCrossmatchInfo(
                     triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
-                    candidates=[spec.RecordCrossmatchCandidate(pgc=p) for p in rec.crossmatch_candidates],
+                    candidates=_crossmatch_candidates(rec.crossmatch_candidates, comparison_objects, ir),
                 ),
                 catalogs=spec.RecordCatalogValues(
                     designation=spec.RecordDesignationCatalog(name=dr.design) if dr else None,
@@ -391,6 +398,57 @@ class TableUploadManager:
             catalogs=catalog_schema,
         )
         return spec.GetRecordsResponse(records=records_list, schema=record_schema)
+
+
+def _crossmatch_candidates(
+    pgcs: list[int],
+    objects: dict[int, model.Layer2Object],
+    record_icrs: model.ICRSRecord | None,
+) -> list[spec.RecordCrossmatchCandidate]:
+    return [
+        spec.RecordCrossmatchCandidate(
+            pgc=pgc,
+            comparison=_candidate_comparison(objects.get(pgc), record_icrs),
+        )
+        for pgc in pgcs
+    ]
+
+
+def _candidate_comparison(
+    obj: model.Layer2Object | None,
+    record_icrs: model.ICRSRecord | None,
+) -> spec.RecordCrossmatchCandidateComparison:
+    if obj is None:
+        return spec.RecordCrossmatchCandidateComparison(
+            designation=None,
+            icrs=None,
+            redshift=None,
+            nature=None,
+            separation=None,
+        )
+
+    icrs = None
+    if obj.ra is not None and obj.e_ra is not None and obj.dec is not None and obj.e_dec is not None:
+        icrs = spec.RecordICRSCatalog(ra=obj.ra, ra_error=obj.e_ra, dec=obj.dec, dec_error=obj.e_dec)
+
+    redshift = None
+    if obj.cz is not None and obj.e_cz is not None:
+        redshift = spec.RecordRedshiftCatalog(
+            z=astronomy.heliocentric_cz_to_z(obj.cz * u.Unit("km/s")),
+            z_error=astronomy.heliocentric_cz_to_z(obj.e_cz * u.Unit("km/s")),
+        )
+
+    separation = None
+    if record_icrs is not None and icrs is not None:
+        separation = matching.angular_distance_deg(record_icrs.ra, record_icrs.dec, icrs.ra, icrs.dec) * 3600.0
+
+    return spec.RecordCrossmatchCandidateComparison(
+        designation=spec.RecordDesignationCatalog(name=obj.name) if obj.name else None,
+        icrs=icrs,
+        redshift=redshift,
+        nature=spec.RecordNatureCatalog(type_name=obj.type_name) if obj.type_name else None,
+        separation=separation,
+    )
 
 
 def _load_raw_schema(repo: repository.Repository, table_name: str) -> postgres.TableInfo:

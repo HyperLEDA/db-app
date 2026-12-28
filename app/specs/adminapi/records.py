@@ -48,15 +48,6 @@ class GetRecordsRequest(pydantic.BaseModel):
         return self
 
 
-class RecordCrossmatchCandidate(pydantic.BaseModel):
-    pgc: int
-
-
-class RecordCrossmatchInfo(pydantic.BaseModel):
-    triage_status: CrossmatchTriageStatus
-    candidates: list[RecordCrossmatchCandidate]
-
-
 class RecordDesignationCatalog(pydantic.BaseModel):
     name: str
 
@@ -82,6 +73,24 @@ class RecordCatalogValues(pydantic.BaseModel):
     icrs: RecordICRSCatalog | None
     redshift: RecordRedshiftCatalog | None
     nature: RecordNatureCatalog | None
+
+
+class RecordCrossmatchCandidateComparison(pydantic.BaseModel):
+    designation: RecordDesignationCatalog | None
+    icrs: RecordICRSCatalog | None
+    redshift: RecordRedshiftCatalog | None
+    nature: RecordNatureCatalog | None
+    separation: float | None
+
+
+class RecordCrossmatchCandidate(pydantic.BaseModel):
+    pgc: int
+    comparison: RecordCrossmatchCandidateComparison
+
+
+class RecordCrossmatchInfo(pydantic.BaseModel):
+    triage_status: CrossmatchTriageStatus
+    candidates: list[RecordCrossmatchCandidate]
 
 
 class Record(pydantic.BaseModel):

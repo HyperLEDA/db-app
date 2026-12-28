@@ -213,6 +213,9 @@ class Repository(postgres.TransactionalPGRepository):
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
         return self._layer0_records.layer2_pgcs(pgcs)
 
+    def get_layer2_objects(self, pgcs: Sequence[int]) -> dict[int, model.Layer2Object]:
+        return self._layer0_records.get_layer2_objects(pgcs)
+
     def upsert_pgc(self, pgcs: dict[int, int | None]) -> None:
         return self._layer0_records.upsert_pgc(pgcs)
 

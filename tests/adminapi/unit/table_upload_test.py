@@ -8,6 +8,8 @@ from astropy import units
 
 from app.adminapi import clients, domain, model, repository
 from app.adminapi.domain.table_upload import domain_descriptions_to_data, ensure_source_id
+from app.lib import astronomy
+from app.lib.crossmatch.matching import angular_distance_deg
 from app.lib.storage import enums, mapping, postgres
 from app.lib.web import errors
 from app.specs import adminapi
@@ -62,6 +64,7 @@ def get_records_manager() -> tuple[mock.MagicMock, domain.TableUploadManager]:
     repo.get_icrs_records.side_effect = lambda record_ids: [None] * len(record_ids)
     repo.get_redshift_records.side_effect = lambda record_ids: [None] * len(record_ids)
     repo.get_nature_records.side_effect = lambda record_ids: [None] * len(record_ids)
+    repo.get_layer2_objects.return_value = {}
     repo.with_tx = mock.MagicMock(return_value=_null_context())
     repo.get_nature_object_types.return_value = []
     manager = domain.TableUploadManager(
@@ -395,6 +398,23 @@ def test_get_records_returns_records_with_pgc(
             table_name="t",
         ),
     ]
+    repo.get_icrs_records.side_effect = lambda record_ids: [
+        model.ICRSRecord(ra=10.0, e_ra=0.001, dec=20.0, e_dec=0.001) if record_id == 1 else None
+        for record_id in record_ids
+    ]
+    repo.get_layer2_objects.return_value = {
+        1001: model.Layer2Object(
+            pgc=1001,
+            name="NGC 1",
+            type_name="G",
+            ra=10.1,
+            e_ra=0.0001,
+            dec=20.0,
+            e_dec=0.0002,
+            cz=3000.0,
+            e_cz=10.0,
+        )
+    }
 
     request = adminapi.GetRecordsRequest(table_name="t", page=0, page_size=25)
     response = manager.get_records(request)
@@ -406,7 +426,17 @@ def test_get_records_returns_records_with_pgc(
     assert response.records[0].original_data == {"name": "A"}
     assert response.records[0].pgc == 1001
     assert response.records[0].crossmatch.triage_status == adminapi.CrossmatchTriageStatus.RESOLVED
-    assert response.records[0].crossmatch.candidates == [adminapi.RecordCrossmatchCandidate(pgc=1001)]
+    assert repo.get_layer2_objects.call_args.args[0] == [1001]
+    comparison = response.records[0].crossmatch.candidates[0].comparison
+    assert response.records[0].crossmatch.candidates[0].pgc == 1001
+    assert comparison.designation == adminapi.RecordDesignationCatalog(name="NGC 1")
+    assert comparison.icrs == adminapi.RecordICRSCatalog(ra=10.1, ra_error=0.0001, dec=20.0, dec_error=0.0002)
+    assert comparison.nature == adminapi.RecordNatureCatalog(type_name="G")
+    assert comparison.redshift == adminapi.RecordRedshiftCatalog(
+        z=astronomy.heliocentric_cz_to_z(3000.0 * units.Unit("km/s")),
+        z_error=astronomy.heliocentric_cz_to_z(10.0 * units.Unit("km/s")),
+    )
+    assert comparison.separation == pytest.approx(angular_distance_deg(10.0, 20.0, 10.1, 20.0) * 3600.0)
     assert response.records[1].id == 2
     assert response.records[1].original_data == {"name": "B"}
     assert response.records[1].pgc == 1002
