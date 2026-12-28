@@ -6,7 +6,7 @@ import pydantic
 import structlog
 
 from app.catalogs import layer0, layer1
-from app.lib import formula
+from app.lib import structured_upload_formula
 from app.lib.storage import sql_row_filter
 from app.specs import adminapi as spec
 from app.tasks import artifacts, layer2_common, repository
@@ -39,9 +39,12 @@ def build_catalog_params_model(schema: spec.CatalogSchema) -> type[pydantic.Base
             raise RuntimeError(f"catalog column {field.name!r} cannot be a task parameter")
         description = _field_description(field)
         if field.required:
-            field_defs[field.name] = (formula.ExpressionStr, pydantic.Field(description=description))
+            field_defs[field.name] = (structured_upload_formula.ExpressionStr, pydantic.Field(description=description))
         else:
-            field_defs[field.name] = (formula.ExpressionStr, pydantic.Field(default="", description=description))
+            field_defs[field.name] = (
+                structured_upload_formula.ExpressionStr,
+                pydantic.Field(default="", description=description),
+            )
     field_defs["batch_size"] = (
         int,
         pydantic.Field(default=10_000, ge=1, le=500_000, description="Rows read per batch"),
@@ -74,8 +77,8 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
         form = build_catalog_params_model(schema).model_validate(self._params)
         values = form.model_dump()
         expressions = _selected_expressions(schema, values)
-        parsed = {name: formula.parse(source) for name, source in expressions.items()}
-        needed = set().union(*(expr.referenced_columns for expr in parsed.values()))
+        parsed = {name: structured_upload_formula.parse(source) for name, source in expressions.items()}
+        needed = set().union(*(structured_upload_formula.referenced_columns(expr) for expr in parsed.values()))
         table_name = str(values["table_name"])
         raw_info = self.repository.get_table_metadata(layer0.RAWDATA_SCHEMA, table_name)
         _require_columns(
@@ -86,7 +89,8 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
         column_units = {name: col.unit for name, col in raw_info.columns.items() if col.unit}
         output_columns = [field.name for field in schema.fields if field.name in expressions]
         fields_by_name = {
-            field.name: formula.OutputField(field.name, field.data_type.value, field.unit) for field in schema.fields
+            field.name: structured_upload_formula.OutputField(field.name, field.data_type.value, field.unit)
+            for field in schema.fields
         }
         row_filter = sql_row_filter.row_filter_clause(str(values["row_filter"]))
         progress = artifacts.ProgressTracker("structured-upload-progress")
@@ -107,7 +111,7 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
             nonlocal processed, rows_written_total
             batch_started = time.perf_counter()
             processed += len(rows)
-            ids, data = formula.evaluate_batch(
+            ids, data = structured_upload_formula.evaluate_batch(
                 rows,
                 output_columns,
                 expressions,

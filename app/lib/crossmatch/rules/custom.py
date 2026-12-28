@@ -8,18 +8,26 @@ from numpy.typing import NDArray
 from app.lib import formula
 from app.lib.crossmatch.rules import base
 
-_SHARED_FIELDS = ("ra", "e_ra", "dec", "e_dec", "redshift", "redshift_error", "type", "name")
+_FIELD_DEPS = {
+    "ra": base.RuleDep.COORDINATES,
+    "e_ra": base.RuleDep.COORDINATES,
+    "dec": base.RuleDep.COORDINATES,
+    "e_dec": base.RuleDep.COORDINATES,
+    "redshift": base.RuleDep.REDSHIFT,
+    "redshift_error": base.RuleDep.REDSHIFT,
+    "type": base.RuleDep.NATURE,
+    "name": base.RuleDep.DESIGNATIONS,
+}
 _COLUMNS = {
     "record": {
         "id": "record_ids",
-        **{field: f"record_{field}" for field in _SHARED_FIELDS},
+        **{field: f"record_{field}" for field in _FIELD_DEPS},
     },
     "candidate": {
         "pgc": "candidate_pgcs",
-        **{field: f"candidate_{field}" for field in _SHARED_FIELDS},
+        **{field: f"candidate_{field}" for field in _FIELD_DEPS},
     },
 }
-_DEPS = frozenset({base.RuleDep.COORDINATES, base.RuleDep.REDSHIFT, base.RuleDep.NATURE, base.RuleDep.DESIGNATIONS})
 
 
 def _column_values(batch: base.PairBatch, columns: Mapping[str, str]) -> dict[str, NDArray]:
@@ -37,6 +45,7 @@ class CustomRule(base.SubmitRule):
             self._compiled = formula.parse(
                 self.expression,
                 lookup_fields={scope: columns.keys() for scope, columns in _COLUMNS.items()},
+                strict_syntax=True,
             )
         except formula.ExpressionError as e:
             raise ValueError(f"Invalid custom rule: {e}") from e
@@ -44,7 +53,7 @@ class CustomRule(base.SubmitRule):
 
     @override
     def deps(self) -> frozenset[base.RuleDep]:
-        return _DEPS
+        return frozenset(_FIELD_DEPS[field] for _, field in self._compiled.referenced_fields if field in _FIELD_DEPS)
 
     @override
     def evaluate(self, batch: base.PairBatch) -> NDArray[np.bool_]:

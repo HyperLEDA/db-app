@@ -7,36 +7,43 @@ import pytest
 from astropy import coordinates
 from astropy import units as u
 
-from app.lib import formula
+from app.lib import formula, structured_upload_formula
 
 
 def test_parse_validation_and_helpers() -> None:
-    assert formula.parse('col("ra") + 1 * arcmin').referenced_columns == frozenset({"ra"})
+    assert structured_upload_formula.referenced_columns(structured_upload_formula.parse('col("ra") + 1 * arcmin')) == {
+        "ra"
+    }
     with pytest.raises(formula.ExpressionSyntaxError, match="quotes for a string literal"):
         formula.parse("not_a_column + 1")
     assert formula.validate_expression("   ") == []
-    multiline = formula.parse('"SDSS J"\n+ zfill(str(floor(col("ra") / deg / 15)), 2)')
-    assert multiline.referenced_columns == frozenset({"ra"})
+    with pytest.raises(formula.ExpressionSyntaxError, match="unknown function: col"):
+        formula.parse('col("ra")')
+    multiline = structured_upload_formula.parse('"SDSS J"\n+ zfill(str(floor(col("ra") / deg / 15)), 2)')
+    assert structured_upload_formula.referenced_columns(multiline) == {"ra"}
     columns = {"ra": formula.column_quantity(195.0, "deg")}
     assert formula.value_to_str(formula.evaluate(multiline, {"col": columns})) == "SDSS J13"
 
     class Model(pydantic.BaseModel):
-        source: formula.ExpressionStr
+        source: structured_upload_formula.ExpressionStr
 
     with pytest.raises(pydantic.ValidationError):
         Model(source="col(")
 
     value = formula.column_quantity(12.5, "mag")
     assert value.unit == u.Unit("") and value.value == pytest.approx(12.5)
-    help_text = formula.expression_syntax_help()
+    help_text = structured_upload_formula.expression_syntax_help()
     assert "`deg`" in help_text and '`col("name")`' in help_text and "`where(cond, then, else)`" in help_text
+    assert 'col("name")' not in formula.expression_syntax_help()
 
 
 def test_evaluate_uses_the_same_field_lookup_for_columns_and_record_fields() -> None:
     fields = {"z": np.array([0.01, 0.02])}
-    upload = formula.parse('col("z") > 0.01')
+    upload = structured_upload_formula.parse('col("z") > 0.01')
     crossmatch = formula.parse('record("z") > 0.01', lookup_fields={"record": fields.keys()})
 
+    assert upload.referenced_fields == {("col", "z")}
+    assert crossmatch.referenced_fields == {("record", "z")}
     assert np.array_equal(
         formula.evaluate(upload, {"col": fields}),
         formula.evaluate(crossmatch, {"record": fields}),
@@ -56,12 +63,12 @@ def test_evaluate_uses_the_same_field_lookup_for_columns_and_record_fields() -> 
 )
 def test_evaluate_cases(source: str, columns: dict[str, tuple[str, float]], check: Callable[[Any], bool]) -> None:
     namespace = {name: formula.column_quantity(value, unit) for name, (unit, value) in columns.items()}
-    assert check(formula.evaluate(formula.parse(source), {"col": namespace}))
+    assert check(formula.evaluate(structured_upload_formula.parse(source), {"col": namespace}))
 
 
 def _run(source: str, columns: dict[str, tuple[str, Any]] | None = None) -> Any:
     namespace = {name: formula.column_quantity(value, unit) for name, (unit, value) in (columns or {}).items()}
-    return formula.evaluate(formula.parse(source), {"col": namespace})
+    return formula.evaluate(structured_upload_formula.parse(source), {"col": namespace})
 
 
 def test_separation_handles_units_wraparound_and_missing_coordinates() -> None:

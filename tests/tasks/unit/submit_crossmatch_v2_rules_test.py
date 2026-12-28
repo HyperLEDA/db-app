@@ -5,7 +5,7 @@ import pytest
 
 from app.lib import formula
 from app.lib.crossmatch import parameters
-from app.lib.crossmatch.rules.base import PairBatch
+from app.lib.crossmatch.rules.base import PairBatch, RuleDep
 from app.lib.crossmatch.rules.builtins import ClaimedPgc, MatchingName, Nature, PValue, Redshift, WithinRadius
 from app.lib.crossmatch.rules.engine import accept_outcome, evaluate_rules, parse_rules, surviving_by_record
 
@@ -129,6 +129,26 @@ def test_rules_mode_and_or() -> None:
     or_mask, _ = evaluate_rules(batch, rules, "or")
     assert and_mask.tolist() == [True, False, False]
     assert or_mask.tolist() == [True, True, True]
+
+
+@pytest.mark.parametrize(
+    ("expression", "deps"),
+    [
+        ("True", set()),
+        ('record("id") != candidate("pgc")', set()),
+        ('record("e_ra") < candidate("e_dec")', {RuleDep.COORDINATES}),
+        ('record("redshift_error") < candidate("redshift_error")', {RuleDep.REDSHIFT}),
+        ('candidate("type") == "name"', {RuleDep.NATURE}),
+        ('record("name") == candidate("name")', {RuleDep.DESIGNATIONS}),
+        (
+            'and_(record("ra") > 0, candidate("redshift") > 0)',
+            {RuleDep.COORDINATES, RuleDep.REDSHIFT},
+        ),
+    ],
+)
+def test_custom_rule_loads_only_referenced_field_groups(expression: str, deps: set[RuleDep]) -> None:
+    rule = parse_rules({"custom": {"expression": expression}})[0]
+    assert rule.deps() == deps
 
 
 def test_custom_rule_combines_measurements() -> None:

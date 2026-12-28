@@ -1,13 +1,10 @@
 import ast
 from collections.abc import Mapping, Set
-from dataclasses import asdict, dataclass
-from typing import Annotated, final
-
-import pydantic
-from pydantic_core import PydanticCustomError
+from dataclasses import dataclass
+from typing import final
 
 from app.lib.formula.constants import NAMED_CONSTANTS
-from app.lib.formula.functions import COL_FUNCTION, FUNCTIONS
+from app.lib.formula.functions import FUNCTIONS
 
 _RESTRICTED_NODES = (
     ast.Constant,
@@ -42,20 +39,6 @@ class ExpressionDiagnostic:
     start_column: int
     end_line: int
     end_column: int
-
-
-def _validate_expression_str(source: str) -> str:
-    diagnostics = validate_expression(source)
-    if not diagnostics:
-        return source
-    raise PydanticCustomError(
-        "expression",
-        "invalid expression",
-        {"diagnostics": [asdict(item) for item in diagnostics]},
-    )
-
-
-ExpressionStr = Annotated[str, pydantic.AfterValidator(_validate_expression_str)]
 
 
 def _from_syntax_error(error: SyntaxError, source: str) -> ExpressionDiagnostic:
@@ -103,14 +86,14 @@ def _literal_lookup_arg(node: ast.Call, name: str) -> str:
 
 def _collect_diagnostics(
     root: ast.AST,
-    lookup_fields: Mapping[str, Set[str]] | None,
-) -> tuple[frozenset[str], list[ExpressionDiagnostic]]:
-    columns: set[str] = set()
+    lookups: Mapping[str, Set[str] | None],
+    strict_syntax: bool,
+) -> tuple[frozenset[tuple[str, str]], list[ExpressionDiagnostic]]:
+    references: set[tuple[str, str]] = set()
     diagnostics: list[ExpressionDiagnostic] = []
     functions = {fn.name for fn in FUNCTIONS}
     names = {constant.name for constant in NAMED_CONSTANTS}
-    lookups = {COL_FUNCTION.name: None} if lookup_fields is None else lookup_fields
-    if lookup_fields is None:
+    if not strict_syntax:
         names |= functions
 
     def visit(node: ast.AST) -> None:
@@ -120,10 +103,10 @@ def _collect_diagnostics(
                 try:
                     field = _literal_lookup_arg(node, name)
                     allowed_fields = lookups[name]
-                    if allowed_fields is None:
-                        columns.add(field)
-                    elif field not in allowed_fields:
+                    if allowed_fields is not None and field not in allowed_fields:
                         diagnostics.append(_from_node(node.args[0], f"unknown {name} field: {field!r}"))
+                    else:
+                        references.add((name, field))
                 except ValueError as exc:
                     diagnostics.append(_from_node(node, str(exc)))
                 return
@@ -138,17 +121,14 @@ def _collect_diagnostics(
             diagnostics.append(_from_node(node.func, "only simple function calls are allowed"))
         if isinstance(node, ast.Name) and node.id not in names:
             message = f"unknown name {node.id!r}"
-            if lookup_fields is None:
-                message += (
-                    f"; use {COL_FUNCTION.name}() for columns, "
-                    "a predefined constant/function, or quotes for a string literal"
-                )
+            if not strict_syntax:
+                message += "; use a predefined constant/function or quotes for a string literal"
             diagnostics.append(_from_node(node, message))
         for child in ast.iter_child_nodes(node):
             visit(child)
 
     visit(root)
-    return frozenset(columns), diagnostics
+    return frozenset(references), diagnostics
 
 
 def _parse_expression_ast(source: str) -> tuple[ast.AST | None, SyntaxError | None]:
@@ -176,8 +156,9 @@ def _restricted_syntax_diagnostic(node: ast.AST) -> ExpressionDiagnostic | None:
 def diagnose_expression(
     source: str,
     *,
-    lookup_fields: Mapping[str, Set[str]] | None = None,
-) -> tuple[ast.AST | None, frozenset[str], list[ExpressionDiagnostic]]:
+    lookup_fields: Mapping[str, Set[str] | None] | None = None,
+    strict_syntax: bool = False,
+) -> tuple[ast.AST | None, frozenset[tuple[str, str]], list[ExpressionDiagnostic]]:
     tree, syntax_error = _parse_expression_ast(source)
     if tree is None:
         message = (
@@ -186,16 +167,21 @@ def diagnose_expression(
             else ExpressionDiagnostic("invalid expression", 1, 1, 1, 2)
         )
         return None, frozenset(), [message]
-    if lookup_fields is not None:
+    if strict_syntax:
         for node in ast.walk(tree.body):
             if diagnostic := _restricted_syntax_diagnostic(node):
                 return tree, frozenset(), [diagnostic]
-    columns, diagnostics = _collect_diagnostics(tree.body, lookup_fields)
-    return tree, columns, diagnostics
+    references, diagnostics = _collect_diagnostics(tree.body, lookup_fields or {}, strict_syntax)
+    return tree, references, diagnostics
 
 
-def validate_expression(source: str) -> list[ExpressionDiagnostic]:
+def validate_expression(
+    source: str,
+    *,
+    lookup_fields: Mapping[str, Set[str] | None] | None = None,
+    strict_syntax: bool = False,
+) -> list[ExpressionDiagnostic]:
     if not source.strip():
         return []
-    _, _, diagnostics = diagnose_expression(source)
+    _, _, diagnostics = diagnose_expression(source, lookup_fields=lookup_fields, strict_syntax=strict_syntax)
     return diagnostics

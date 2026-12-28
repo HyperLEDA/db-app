@@ -14,21 +14,24 @@ from app.lib.formula.values import Value
 @final
 @dataclass(frozen=True)
 class Expression:
-    referenced_columns: frozenset[str]
+    referenced_fields: frozenset[tuple[str, str]]
     code: CodeType
 
 
 def parse(
     source: str,
     *,
-    lookup_fields: Mapping[str, Set[str]] | None = None,
+    lookup_fields: Mapping[str, Set[str] | None] | None = None,
+    strict_syntax: bool = False,
 ) -> Expression:
-    tree, referenced_columns, diagnostics = diagnose_expression(source.strip(), lookup_fields=lookup_fields)
+    tree, referenced_fields, diagnostics = diagnose_expression(
+        source.strip(), lookup_fields=lookup_fields, strict_syntax=strict_syntax
+    )
     if tree is None or diagnostics:
         message = diagnostics[0].message if diagnostics else "invalid expression"
         raise ExpressionSyntaxError(message)
     code = compile(tree, "<expression>", "eval")
-    return Expression(referenced_columns=referenced_columns, code=code)
+    return Expression(referenced_fields=referenced_fields, code=code)
 
 
 def evaluate(expression: Expression, lookups: Mapping[str, Mapping[str, Value]]) -> Value:

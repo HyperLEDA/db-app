@@ -325,8 +325,6 @@ def _to_heliocentric_cz(cz: object, ra: object, dec: object, frame: object) -> u
     return helio
 
 
-COL_FUNCTION = FunctionDef("col", "Rawdata column", placeholder='"${1:name}"')
-
 FUNCTIONS: tuple[FunctionDef, ...] = (
     FunctionDef("sin", "Sine (argument must be an angle)", np.sin),
     FunctionDef("cos", "Cosine (argument must be an angle)", np.cos),
@@ -458,8 +456,7 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
     FunctionDef(
         "to_deg",
         'Convert to degrees; e.g. "00 02 08.4" (hourangle), "+16 35 13" (deg), "00h02m08.4s". '
-        "Slow on text, parses each value separately. Prefer numeric columns with units, "
-        'e.g. col("ra") or col("ra_h") / unit("h") * 15 * deg',
+        "Text is parsed value by value. Prefer numeric angles with units.",
         _to_deg,
     ),
     FunctionDef(
