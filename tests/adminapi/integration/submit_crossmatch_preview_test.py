@@ -144,7 +144,9 @@ def test_preview_submit_crossmatch_v2(pg_storage: PostgresTestStorage) -> None:
         "INSERT INTO icrs.data (record_id, ra, dec, e_ra, e_dec) VALUES "
         "(1, 10.0, 20.0, 0.1, 0.1), (2, 180.0, 0.0, 0.1, 0.1)"
     )
-    storage.exec("INSERT INTO layer2.objects (pgc, name, ra, dec) VALUES (100, 'NGC 100', 10.0, 20.0)")
+    storage.exec(
+        "INSERT INTO layer2.objects (pgc, name, ra, e_ra, dec, e_dec) VALUES (100, 'NGC 100', 10.0, 0.1, 20.0, 0.1)"
+    )
     with repo.with_tx():
         write_candidate_rows(storage, [(1, [100]), (2, [100]), (3, [])])
 
@@ -166,3 +168,36 @@ def test_preview_submit_crossmatch_v2(pg_storage: PostgresTestStorage) -> None:
     assert by_id[2].outcome == "new"
     assert by_id[2].rules == {"within_radius": False}
     assert by_id[3].outcome == "new"
+
+
+def test_preview_submit_crossmatch_v2_pvalue(pg_storage: PostgresTestStorage) -> None:
+    storage = pg_storage.get_storage()
+    repo = repository.Repository(storage, structlog.get_logger())
+    table_name = "submit_preview_v2_pvalue"
+    _create_table(repo, table_name)
+    with repo.with_tx():
+        repo.register_records(table_name, [1, 2])
+    repo.register_pgcs([100])
+    storage.exec(
+        "INSERT INTO icrs.data (record_id, ra, dec, e_ra, e_dec) VALUES "
+        "(1, 10.0, 20.0, 0.001, 0.001), (2, 180.0, 0.0, 0.001, 0.001)"
+    )
+    storage.exec(
+        "INSERT INTO layer2.objects (pgc, name, objtype, ra, e_ra, dec, e_dec) "
+        "VALUES (100, 'NGC 100', 'G', 10.0, 0.001, 20.0, 0.001)"
+    )
+    with repo.with_tx():
+        write_candidate_rows(storage, [(1, [100]), (2, [100])])
+
+    response = CrossmatchManager(repo).preview_submit_v2(
+        adminapi.PreviewSubmitCrossmatchV2Request(
+            table_name=table_name,
+            sample_size=20,
+            accept_mode="exactly_one",
+            rules={"pvalue": {"min_p": 0.05}},
+        )
+    )
+    by_id = {row.record_id: row for row in response.rows}
+    assert by_id[1].outcome == "existing"
+    assert by_id[1].rules == {"pvalue": True}
+    assert 2 not in by_id

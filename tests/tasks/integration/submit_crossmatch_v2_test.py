@@ -149,6 +149,49 @@ def test_submit_crossmatch_v2_within_radius_rule(
     assert _pgc(storage, 2) is None
 
 
+def test_submit_crossmatch_v2_pvalue_rule(pg_storage: PostgresTestStorage, monkeypatch: pytest.MonkeyPatch) -> None:
+    storage = pg_storage.storage
+    table_name = "submit_v2_pvalue"
+    bib_id = layer_seed.create_bibliography(storage, table_name, 2000, ["test"], "test")
+    layer_seed.create_table(storage, table_name, bib_id)
+    layer_seed.register_records(storage, table_name, [1, 2])
+    layer_seed.register_pgcs(storage, [100])
+    layer_seed.save_structured_data(
+        storage,
+        "icrs.data",
+        ["ra", "e_ra", "dec", "e_dec"],
+        [1, 2],
+        [
+            [10.0, 0.001, 20.0, 0.001],
+            [180.0, 0.001, 0.0, 0.001],
+        ],
+    )
+    storage.exec(
+        "INSERT INTO layer2.objects (pgc, name, objtype, ra, e_ra, dec, e_dec) "
+        "VALUES (100, 'NGC 1', 'G', 10.0, 0.001, 20.0, 0.001)"
+    )
+    crossmatch_selection.write_candidate_rows(storage, [(1, [100]), (2, [100])])
+    monkeypatch.setattr("prefect.artifacts.create_progress_artifact", lambda **_: UUID(int=1))
+    monkeypatch.setattr("prefect.artifacts.update_progress_artifact", lambda **_: UUID(int=1))
+    monkeypatch.setattr("prefect.artifacts.create_table_artifact", lambda **_: UUID(int=2))
+    task = SubmitCrossmatchV2Task(
+        structlog.get_logger(),
+        {
+            "table_name": table_name,
+            "batch_size": 10,
+            "accept_mode": "exactly_one",
+            "rules": {"pvalue": {"min_p": 0.05}},
+        },
+    )
+    task.prepare(tasks.Config(storage=pg_storage.config))
+    try:
+        task.run()
+    finally:
+        task.cleanup()
+    assert _pgc(storage, 1) == 100
+    assert _pgc(storage, 2) is None
+
+
 def test_submit_crossmatch_v2_all_rules_multibatch_and_row_filter(
     pg_storage: PostgresTestStorage,
     monkeypatch: pytest.MonkeyPatch,
