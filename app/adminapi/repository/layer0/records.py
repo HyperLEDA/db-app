@@ -3,6 +3,7 @@ from typing import Any
 
 from psycopg import sql
 
+from app.adminapi import model
 from app.catalogs.layer0 import rawdata_table, require_table_id, touch_pgcs
 from app.lib.crossmatch import choices as crossmatch_choices
 from app.lib.crossmatch import data as crossmatch_data
@@ -19,6 +20,12 @@ _TABLESAMPLE_OVERSAMPLING = 3
 _TABLESAMPLE_RETRY_FACTOR = 4
 _TABLESAMPLE_MIN_SCANNED = 200
 _TABLESAMPLE_RATE_START_PERCENT = 1.0
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    return float(value)
 
 
 class Layer0RecordRepository(postgres.TransactionalPGRepository):
@@ -287,3 +294,40 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
 
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
         return crossmatch_data.layer2_pgcs(self._storage, pgcs, read_only=True)
+
+    def get_layer2_objects(self, pgcs: Sequence[int]) -> dict[int, model.Layer2Object]:
+        if not pgcs:
+            return {}
+        rows = self._storage.query(
+            """
+            SELECT
+                o.pgc,
+                o.name,
+                o.objtype,
+                o.ra,
+                o.e_ra,
+                o.dec,
+                o.e_dec,
+                c.cz,
+                c.e_cz
+            FROM layer2.objects AS o
+            LEFT JOIN layer2.cz AS c ON c.pgc = o.pgc
+            WHERE o.pgc = ANY(%s)
+            """,
+            params=[list(pgcs)],
+            read_only=True,
+        )
+        return {
+            int(row["pgc"]): model.Layer2Object(
+                pgc=int(row["pgc"]),
+                name=None if row["name"] is None else str(row["name"]),
+                type_name=None if row["objtype"] is None else str(row["objtype"]),
+                ra=_optional_float(row["ra"]),
+                e_ra=_optional_float(row["e_ra"]),
+                dec=_optional_float(row["dec"]),
+                e_dec=_optional_float(row["e_dec"]),
+                cz=_optional_float(row["cz"]),
+                e_cz=_optional_float(row["e_cz"]),
+            )
+            for row in rows
+        }
