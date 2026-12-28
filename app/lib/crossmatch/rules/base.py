@@ -19,23 +19,41 @@ class PairBatch:
         record_ids: NDArray[np.int64],
         candidate_pgcs: NDArray[np.int64],
         *,
-        distance_arcsec: NDArray[np.float64] | None = None,
+        record_ra: NDArray[np.float64] | None = None,
+        record_e_ra: NDArray[np.float64] | None = None,
+        record_dec: NDArray[np.float64] | None = None,
+        record_e_dec: NDArray[np.float64] | None = None,
+        candidate_ra: NDArray[np.float64] | None = None,
+        candidate_e_ra: NDArray[np.float64] | None = None,
+        candidate_dec: NDArray[np.float64] | None = None,
+        candidate_e_dec: NDArray[np.float64] | None = None,
         same_name: NDArray[np.bool_] | None = None,
         claimed_pgc: NDArray[np.int64] | None = None,
         claimed_pgc_exists: NDArray[np.bool_] | None = None,
         record_redshift: NDArray[np.float64] | None = None,
+        record_redshift_error: NDArray[np.float64] | None = None,
         candidate_redshift: NDArray[np.float64] | None = None,
+        candidate_redshift_error: NDArray[np.float64] | None = None,
         record_type: NDArray[np.str_] | None = None,
         candidate_type: NDArray[np.str_] | None = None,
     ) -> None:
         self.record_ids = record_ids
         self.candidate_pgcs = candidate_pgcs
-        self.distance_arcsec = distance_arcsec
+        self.record_ra = record_ra
+        self.record_e_ra = record_e_ra
+        self.record_dec = record_dec
+        self.record_e_dec = record_e_dec
+        self.candidate_ra = candidate_ra
+        self.candidate_e_ra = candidate_e_ra
+        self.candidate_dec = candidate_dec
+        self.candidate_e_dec = candidate_e_dec
         self.same_name = same_name
         self.claimed_pgc = claimed_pgc
         self.claimed_pgc_exists = claimed_pgc_exists
         self.record_redshift = record_redshift
+        self.record_redshift_error = record_redshift_error
         self.candidate_redshift = candidate_redshift
+        self.candidate_redshift_error = candidate_redshift_error
         self.record_type = record_type
         self.candidate_type = candidate_type
 

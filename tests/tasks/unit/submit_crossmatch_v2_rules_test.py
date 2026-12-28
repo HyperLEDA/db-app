@@ -5,7 +5,7 @@ import pytest
 
 from app.lib.crossmatch import parameters
 from app.lib.crossmatch.rules.base import PairBatch
-from app.lib.crossmatch.rules.builtins import ClaimedPgc, MatchingName, Nature, Redshift, WithinRadius
+from app.lib.crossmatch.rules.builtins import ClaimedPgc, MatchingName, Nature, PValue, Redshift, WithinRadius
 from app.lib.crossmatch.rules.engine import accept_outcome, evaluate_rules, parse_rules, surviving_by_record
 
 
@@ -13,14 +13,23 @@ def _batch(**kwargs: Any) -> PairBatch:
     defaults: dict[str, Any] = {
         "record_ids": np.array([1, 1, 2], dtype=np.int64),
         "candidate_pgcs": np.array([1, 2, 3], dtype=np.int64),
-        "distance_arcsec": np.array([10.0, 100.0, 5.0], dtype=np.float64),
+        "record_ra": np.array([10.0, 10.0, 50.0], dtype=np.float64),
+        "record_e_ra": np.array([0.001, 0.001, 0.001], dtype=np.float64),
+        "record_dec": np.array([20.0, 20.0, 60.0], dtype=np.float64),
+        "record_e_dec": np.array([0.001, 0.001, 0.001], dtype=np.float64),
+        "candidate_ra": np.array([10.0, 10.1, 50.0], dtype=np.float64),
+        "candidate_e_ra": np.array([0.001, 0.001, 0.001], dtype=np.float64),
+        "candidate_dec": np.array([20.0, 20.1, 60.0], dtype=np.float64),
+        "candidate_e_dec": np.array([0.001, 0.001, 0.001], dtype=np.float64),
         "same_name": np.array([True, False, True], dtype=np.bool_),
         "claimed_pgc": np.array([1, 1, 9], dtype=np.int64),
         "claimed_pgc_exists": np.array([True, True, False], dtype=np.bool_),
         "record_redshift": np.array([0.01, 0.01, 0.02], dtype=np.float64),
+        "record_redshift_error": np.array([0.0001, 0.0001, 0.0001], dtype=np.float64),
         "candidate_redshift": np.array([0.011, 0.05, 0.02], dtype=np.float64),
-        "record_type": np.array(["G", "G", "ext"], dtype=np.str_),
-        "candidate_type": np.array(["ext", "S", "G"], dtype=np.str_),
+        "candidate_redshift_error": np.array([0.0001, 0.0001, 0.0001], dtype=np.float64),
+        "record_type": np.array(["G", "G", "G"], dtype=np.str_),
+        "candidate_type": np.array(["G", "G", "*"], dtype=np.str_),
     }
     defaults.update(kwargs)
     return PairBatch(**defaults)
@@ -44,7 +53,38 @@ def test_redshift() -> None:
 
 
 def test_nature() -> None:
-    assert Nature().evaluate(_batch()).tolist() == [True, False, True]
+    batch = _batch(
+        record_type=np.array(["G", "G", "ext"], dtype=np.str_),
+        candidate_type=np.array(["ext", "S", "G"], dtype=np.str_),
+    )
+    assert Nature().evaluate(batch).tolist() == [True, False, True]
+
+
+def test_pvalue() -> None:
+    batch = _batch(candidate_redshift=np.array([0.01, 0.05, 0.02], dtype=np.float64))
+    assert PValue(min_p=0.3).evaluate(batch).tolist() == [True, False, False]
+
+
+def test_pvalue_requires_measurements() -> None:
+    batch = _batch(
+        record_ra=np.array([np.nan], dtype=np.float64),
+        record_e_ra=np.array([0.001], dtype=np.float64),
+        record_dec=np.array([20.0], dtype=np.float64),
+        record_e_dec=np.array([0.001], dtype=np.float64),
+        candidate_ra=np.array([10.0], dtype=np.float64),
+        candidate_e_ra=np.array([0.001], dtype=np.float64),
+        candidate_dec=np.array([20.0], dtype=np.float64),
+        candidate_e_dec=np.array([0.001], dtype=np.float64),
+        record_redshift=np.array([np.nan], dtype=np.float64),
+        record_redshift_error=np.array([np.nan], dtype=np.float64),
+        candidate_redshift=np.array([np.nan], dtype=np.float64),
+        candidate_redshift_error=np.array([np.nan], dtype=np.float64),
+        record_type=np.array(["G"], dtype=np.str_),
+        candidate_type=np.array(["G"], dtype=np.str_),
+        record_ids=np.array([1], dtype=np.int64),
+        candidate_pgcs=np.array([1], dtype=np.int64),
+    )
+    assert PValue(min_p=0.0).evaluate(batch).tolist() == [False]
 
 
 def test_similar_types_is_symmetric() -> None:
@@ -82,10 +122,7 @@ def test_nature_symmetric_pairs(record_type: str, candidate_type: str, expected:
 
 
 def test_rules_mode_and_or() -> None:
-    batch = _batch(
-        distance_arcsec=np.array([10.0, 100.0, 5.0], dtype=np.float64),
-        same_name=np.array([True, True, False], dtype=np.bool_),
-    )
+    batch = _batch(same_name=np.array([True, True, False], dtype=np.bool_))
     rules = [("within_radius", WithinRadius(radius_arcsec=60)), ("matching_name", MatchingName())]
     and_mask, _ = evaluate_rules(batch, rules, "and")
     or_mask, _ = evaluate_rules(batch, rules, "or")
@@ -112,7 +149,7 @@ def test_accept_mode() -> None:
 
 
 def test_parse_rules() -> None:
-    parsed = parse_rules({"within_radius": {"radius_arcsec": 30}, "matching_name": {}})
-    assert len(parsed) == 2
+    parsed = parse_rules({"within_radius": {"radius_arcsec": 30}, "matching_name": {}, "pvalue": {"min_p": 0.05}})
+    assert len(parsed) == 3
     with pytest.raises(ValueError, match="unknown"):
         parse_rules({"missing": {}})

@@ -1,5 +1,4 @@
 import hashlib
-import math
 import re
 import uuid
 from collections.abc import Iterable
@@ -14,7 +13,7 @@ from astroquery import nasa_ads as ads
 
 from app.adminapi import clients, model, repository
 from app.lib import astronomy, concurrency
-from app.lib.crossmatch import matching
+from app.lib.crossmatch import matching, statistics
 from app.lib.storage import enums, mapping, postgres
 from app.lib.web.errors import NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
@@ -445,78 +444,27 @@ def _candidate_statistics(
     record_nature: str | None,
     comparison: spec.RecordCrossmatchCandidateComparison,
 ) -> spec.RecordCrossmatchCandidate.Statistics:
-    chi_squared: dict[str, float] = {}
-    if record_icrs is not None and comparison.icrs is not None:
-        coordinates = _coordinates_chi_squared(record_icrs, comparison.icrs)
-        if coordinates is not None:
-            chi_squared["coordinates"] = coordinates
-
-    if record_redshift is not None and comparison.redshift is not None:
-        redshift = _chi_squared(
-            record_redshift.z - comparison.redshift.z,
-            record_redshift.z_error,
-            comparison.redshift.z_error,
-        )
-        if redshift is not None:
-            chi_squared["redshift"] = redshift
-
-    nature_penalty = _nature_penalty(record_nature, comparison.nature.type_name if comparison.nature else None)
-    if nature_penalty:
-        chi_squared["nature"] = nature_penalty
-
-    total = sum(chi_squared.values()) if chi_squared else None
-    has_coordinates = "coordinates" in chi_squared
-    has_redshift = "redshift" in chi_squared
-    if total is None or not (has_coordinates or has_redshift):
-        return spec.RecordCrossmatchCandidate.Statistics(p=None, chi_squared_total=total, chi_squared=chi_squared)
-
-    # Nature shifts the score without adding a degree of freedom.
-    half_chi_squared = total / 2
-    if not has_coordinates:
-        p = math.erfc(math.sqrt(half_chi_squared))
-    elif not has_redshift:
-        p = math.exp(-half_chi_squared)
-    else:
-        p = math.erfc(math.sqrt(half_chi_squared)) + 2 * math.exp(-half_chi_squared) * math.sqrt(
-            half_chi_squared / math.pi
-        )
-    return spec.RecordCrossmatchCandidate.Statistics(p=p, chi_squared_total=total, chi_squared=chi_squared)
-
-
-def _nature_penalty(record_type: str | None, candidate_type: str | None) -> float:
-    group_types = {"ClG", "M2", "M3", "M+"}
-    if (record_type in group_types) != (candidate_type in group_types):
-        return 25.0
-    galaxy_types = {"G", "ext"}
-    if (record_type == "*" and candidate_type in galaxy_types) or (
-        candidate_type == "*" and record_type in galaxy_types
-    ):
-        return 4.0
-    return 0.0
-
-
-def _coordinates_chi_squared(record: model.ICRSRecord, candidate: spec.RecordICRSCatalog) -> float | None:
-    delta_ra = candidate.ra - record.ra
-    if not math.isfinite(delta_ra) or not (-90 <= record.dec <= 90 and -90 <= candidate.dec <= 90):
-        return None
-
-    # RA uncertainties are projected onto the sky, so compare them with the east-west offset.
-    mean_dec = math.radians((record.dec + candidate.dec) / 2)
-    east = math.remainder(delta_ra, 360) * math.cos(mean_dec)
-    north = candidate.dec - record.dec
-    ra_chi_squared = _chi_squared(east, record.e_ra, candidate.ra_error)
-    dec_chi_squared = _chi_squared(north, record.e_dec, candidate.dec_error)
-    if ra_chi_squared is None or dec_chi_squared is None:
-        return None
-    return ra_chi_squared + dec_chi_squared
-
-
-def _chi_squared(residual: float, record_error: float, candidate_error: float) -> float | None:
-    if not (0 < record_error < math.inf and 0 < candidate_error < math.inf):
-        return None
-    normalized = residual / math.hypot(record_error, candidate_error)
-    value = normalized * normalized
-    return value if math.isfinite(value) else None
+    stats = statistics.candidate_statistics(
+        record_ra=None if record_icrs is None else record_icrs.ra,
+        record_e_ra=None if record_icrs is None else record_icrs.e_ra,
+        record_dec=None if record_icrs is None else record_icrs.dec,
+        record_e_dec=None if record_icrs is None else record_icrs.e_dec,
+        candidate_ra=None if comparison.icrs is None else comparison.icrs.ra,
+        candidate_e_ra=None if comparison.icrs is None else comparison.icrs.ra_error,
+        candidate_dec=None if comparison.icrs is None else comparison.icrs.dec,
+        candidate_e_dec=None if comparison.icrs is None else comparison.icrs.dec_error,
+        record_z=None if record_redshift is None else record_redshift.z,
+        record_z_error=None if record_redshift is None else record_redshift.z_error,
+        candidate_z=None if comparison.redshift is None else comparison.redshift.z,
+        candidate_z_error=None if comparison.redshift is None else comparison.redshift.z_error,
+        record_type=record_nature,
+        candidate_type=None if comparison.nature is None else comparison.nature.type_name,
+    )
+    return spec.RecordCrossmatchCandidate.Statistics(
+        p=stats.p,
+        chi_squared_total=stats.chi_squared_total,
+        chi_squared=stats.chi_squared,
+    )
 
 
 def _candidate_comparison(
