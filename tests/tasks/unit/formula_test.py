@@ -83,6 +83,23 @@ def test_separation_handles_units_wraparound_and_missing_coordinates() -> None:
     ).tolist() == [True, False]
 
 
+def test_chi_squared_functions_handle_units_broadcasting_and_invalid_values() -> None:
+    residuals = _run(
+        'chi_squared_term(col("residual"), 1 * arcsec, col("uncertainty"))',
+        {"residual": ("arcsec", [2, 2]), "uncertainty": ("deg", [1 / 3600, 0])},
+    )
+    np.testing.assert_allclose(residuals, [2, np.nan])
+
+    coordinates = _run(
+        'coordinates_chi_squared(col("ra"), col("dec"), 3 * arcsec, 3 * arcsec, 0, 0, 3 * arcsec, 3 * arcsec)',
+        {"ra": ("deg", [359.999, 0]), "dec": ("deg", [0, 91])},
+    )
+    np.testing.assert_allclose(coordinates, [0.72, np.nan])
+
+    probabilities = _run('chi_squared_sf(2, col("dof"))', {"dof": ("", [0, 1, 2, 3, 1.5, 4])})
+    np.testing.assert_allclose(probabilities, [np.nan, 0.1572992071, 0.3678794412, 0.5724067045, np.nan, np.nan])
+
+
 TEXT = {"t": ("", ["E", "S0", "Sb", "E"]), "name": ("", ["NGC 1", " ngc 22 ", "IC 5", "NGC 100"])}
 TEXT_UNIT = {"t": ("hourangle", ["E", "S0", "Sb", "E"])}
 NUMS = {"v": ("", [1.0, -2.0, 3.0, 0.0])}

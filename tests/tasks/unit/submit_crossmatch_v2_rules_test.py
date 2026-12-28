@@ -88,6 +88,62 @@ def test_pvalue_requires_measurements() -> None:
     assert PValue(min_p=0.0).evaluate(batch).tolist() == [False]
 
 
+@pytest.mark.parametrize("min_p", [0, 0.001, 0.05, 0.95])
+def test_custom_pvalue_formula_matches_builtin(min_p: float) -> None:
+    coordinates = """
+        coordinates_chi_squared(
+            record("ra"), record("dec"), record("e_ra"), record("e_dec"),
+            candidate("ra"), candidate("dec"), candidate("e_ra"), candidate("e_dec")
+        )
+    """
+    redshift = """
+        chi_squared_term(
+            record("redshift") - candidate("redshift"),
+            record("redshift_error"), candidate("redshift_error")
+        )
+    """
+    expression = f"""
+        chi_squared_sf(
+            where(isfinite({coordinates}), {coordinates}, 0)
+            + where(isfinite({redshift}), {redshift}, 0)
+            + where(
+                isin(record("type"), "ClG", "M2", "M3", "M+")
+                != isin(candidate("type"), "ClG", "M2", "M3", "M+"),
+                25,
+                where(
+                    or_(
+                        and_(record("type") == "*", isin(candidate("type"), "G", "ext")),
+                        and_(candidate("type") == "*", isin(record("type"), "G", "ext"))
+                    ),
+                    4,
+                    0
+                )
+            ),
+            2 * isfinite({coordinates}) + isfinite({redshift})
+        ) >= {min_p}
+    """
+    batch = PairBatch(
+        np.arange(4, dtype=np.int64),
+        np.arange(4, dtype=np.int64),
+        record_ra=np.array([359.999, np.nan, 3.0, np.nan]),
+        record_dec=np.zeros(4),
+        record_e_ra=np.full(4, 0.001),
+        record_e_dec=np.full(4, 0.001),
+        candidate_ra=np.array([0.0, 2.0, 3.0, 4.0]),
+        candidate_dec=np.zeros(4),
+        candidate_e_ra=np.full(4, 0.001),
+        candidate_e_dec=np.full(4, 0.001),
+        record_redshift=np.array([0.02, 0.02, np.nan, np.nan]),
+        candidate_redshift=np.full(4, 0.02),
+        record_redshift_error=np.full(4, 0.001),
+        candidate_redshift_error=np.full(4, 0.001),
+        record_type=np.array(["G", "*", "ClG", ""]),
+        candidate_type=np.array(["G", "G", "G", "G"]),
+    )
+    rule = parse_rules({"custom": {"expression": expression}})[0]
+    np.testing.assert_array_equal(rule.evaluate(batch), PValue(min_p=min_p).evaluate(batch))
+
+
 def test_similar_types_is_symmetric() -> None:
     for left, rights in parameters.SIMILAR_TYPES.items():
         assert left not in rights
