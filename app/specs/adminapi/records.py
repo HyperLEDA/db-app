@@ -84,8 +84,14 @@ class RecordCrossmatchCandidateComparison(pydantic.BaseModel):
 
 
 class RecordCrossmatchCandidate(pydantic.BaseModel):
+    class Statistics(pydantic.BaseModel):
+        p: float | None = pydantic.Field(description="Chi-squared p-value for the available comparisons")
+        chi_squared_total: float | None
+        chi_squared: dict[str, float]
+
     pgc: int
     comparison: RecordCrossmatchCandidateComparison
+    statistics: Statistics
 
 
 class RecordCrossmatchInfo(pydantic.BaseModel):

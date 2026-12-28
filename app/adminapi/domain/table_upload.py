@@ -1,4 +1,5 @@
 import hashlib
+import math
 import re
 import uuid
 from collections.abc import Iterable
@@ -330,44 +331,48 @@ class TableUploadManager:
         nature_records = nature_task.result()
         comparison_objects = comparison_task.result()
 
-        records_list = [
-            spec.Record(
-                id=rec.id,
-                table_name=rec.table_name,
-                original_data=rec.original_data,
-                pgc=rec.pgc,
-                crossmatch=spec.RecordCrossmatchInfo(
-                    triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
-                    candidates=_crossmatch_candidates(rec.crossmatch_candidates, comparison_objects, ir),
-                ),
-                catalogs=spec.RecordCatalogValues(
-                    designation=spec.RecordDesignationCatalog(name=dr.design) if dr else None,
-                    icrs=spec.RecordICRSCatalog(
-                        ra=ir.ra,
-                        ra_error=ir.e_ra,
-                        dec=ir.dec,
-                        dec_error=ir.e_dec,
-                    )
-                    if ir
-                    else None,
-                    redshift=spec.RecordRedshiftCatalog(
-                        z=astronomy.heliocentric_cz_to_z(rr.cz * u.Unit("km/s")),
-                        z_error=astronomy.heliocentric_cz_to_z(rr.e_cz * u.Unit("km/s")),
-                    )
-                    if rr
-                    else None,
-                    nature=spec.RecordNatureCatalog(type_name=nr.type_name) if nr else None,
-                ),
+        records_list: list[spec.Record] = []
+        for rec, dr, ir, rr, nr in zip(
+            raw_records,
+            designation_records,
+            icrs_records,
+            redshift_records,
+            nature_records,
+            strict=True,
+        ):
+            redshift = (
+                spec.RecordRedshiftCatalog(
+                    z=astronomy.heliocentric_cz_to_z(rr.cz * u.Unit("km/s")),
+                    z_error=astronomy.heliocentric_cz_to_z(rr.e_cz * u.Unit("km/s")),
+                )
+                if rr
+                else None
             )
-            for rec, dr, ir, rr, nr in zip(
-                raw_records,
-                designation_records,
-                icrs_records,
-                redshift_records,
-                nature_records,
-                strict=True,
+            records_list.append(
+                spec.Record(
+                    id=rec.id,
+                    table_name=rec.table_name,
+                    original_data=rec.original_data,
+                    pgc=rec.pgc,
+                    crossmatch=spec.RecordCrossmatchInfo(
+                        triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
+                        candidates=_crossmatch_candidates(rec.crossmatch_candidates, comparison_objects, ir, redshift),
+                    ),
+                    catalogs=spec.RecordCatalogValues(
+                        designation=spec.RecordDesignationCatalog(name=dr.design) if dr else None,
+                        icrs=spec.RecordICRSCatalog(
+                            ra=ir.ra,
+                            ra_error=ir.e_ra,
+                            dec=ir.dec,
+                            dec_error=ir.e_dec,
+                        )
+                        if ir
+                        else None,
+                        redshift=redshift,
+                        nature=spec.RecordNatureCatalog(type_name=nr.type_name) if nr else None,
+                    ),
+                )
             )
-        ]
 
         description_data: dict[str, str] = {}
         unit_data: dict[str, str] = {}
@@ -404,14 +409,80 @@ def _crossmatch_candidates(
     pgcs: list[int],
     objects: dict[int, model.Layer2Object],
     record_icrs: model.ICRSRecord | None,
+    record_redshift: spec.RecordRedshiftCatalog | None,
 ) -> list[spec.RecordCrossmatchCandidate]:
-    return [
-        spec.RecordCrossmatchCandidate(
-            pgc=pgc,
-            comparison=_candidate_comparison(objects.get(pgc), record_icrs),
+    candidates: list[spec.RecordCrossmatchCandidate] = []
+    for pgc in pgcs:
+        comparison = _candidate_comparison(objects.get(pgc), record_icrs)
+        candidates.append(
+            spec.RecordCrossmatchCandidate(
+                pgc=pgc,
+                comparison=comparison,
+                statistics=_candidate_statistics(record_icrs, record_redshift, comparison),
+            )
         )
-        for pgc in pgcs
-    ]
+    return candidates
+
+
+def _candidate_statistics(
+    record_icrs: model.ICRSRecord | None,
+    record_redshift: spec.RecordRedshiftCatalog | None,
+    comparison: spec.RecordCrossmatchCandidateComparison,
+) -> spec.RecordCrossmatchCandidate.Statistics:
+    chi_squared: dict[str, float] = {}
+    if record_icrs is not None and comparison.icrs is not None:
+        coordinates = _coordinates_chi_squared(record_icrs, comparison.icrs)
+        if coordinates is not None:
+            chi_squared["coordinates"] = coordinates
+
+    if record_redshift is not None and comparison.redshift is not None:
+        redshift = _chi_squared(
+            record_redshift.z - comparison.redshift.z,
+            record_redshift.z_error,
+            comparison.redshift.z_error,
+        )
+        if redshift is not None:
+            chi_squared["redshift"] = redshift
+
+    if not chi_squared:
+        return spec.RecordCrossmatchCandidate.Statistics(p=None, chi_squared_total=None, chi_squared={})
+
+    total = sum(chi_squared.values())
+    # Coordinates contribute two degrees of freedom and redshift contributes one.
+    half_chi_squared = total / 2
+    if "coordinates" not in chi_squared:
+        p = math.erfc(math.sqrt(half_chi_squared))
+    elif "redshift" not in chi_squared:
+        p = math.exp(-half_chi_squared)
+    else:
+        p = math.erfc(math.sqrt(half_chi_squared)) + 2 * math.exp(-half_chi_squared) * math.sqrt(
+            half_chi_squared / math.pi
+        )
+    return spec.RecordCrossmatchCandidate.Statistics(p=p, chi_squared_total=total, chi_squared=chi_squared)
+
+
+def _coordinates_chi_squared(record: model.ICRSRecord, candidate: spec.RecordICRSCatalog) -> float | None:
+    delta_ra = candidate.ra - record.ra
+    if not math.isfinite(delta_ra) or not (-90 <= record.dec <= 90 and -90 <= candidate.dec <= 90):
+        return None
+
+    # RA uncertainties are projected onto the sky, so compare them with the east-west offset.
+    mean_dec = math.radians((record.dec + candidate.dec) / 2)
+    east = math.remainder(delta_ra, 360) * math.cos(mean_dec)
+    north = candidate.dec - record.dec
+    ra_chi_squared = _chi_squared(east, record.e_ra, candidate.ra_error)
+    dec_chi_squared = _chi_squared(north, record.e_dec, candidate.dec_error)
+    if ra_chi_squared is None or dec_chi_squared is None:
+        return None
+    return ra_chi_squared + dec_chi_squared
+
+
+def _chi_squared(residual: float, record_error: float, candidate_error: float) -> float | None:
+    if not (0 < record_error < math.inf and 0 < candidate_error < math.inf):
+        return None
+    normalized = residual / math.hypot(record_error, candidate_error)
+    value = normalized * normalized
+    return value if math.isfinite(value) else None
 
 
 def _candidate_comparison(
