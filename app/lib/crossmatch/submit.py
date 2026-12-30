@@ -5,7 +5,7 @@ from typing import Any
 from psycopg import sql
 
 from app.lib.crossmatch.parameters import PARAMETER_ORDER
-from app.lib.storage import postgres, sql_row_filter
+from app.lib.storage import postgres, rawdata, sql_row_filter
 
 _PARAMETER_NAMES = frozenset(parameter.value for parameter in PARAMETER_ORDER)
 
@@ -83,7 +83,7 @@ _FROM_CROSSMATCH = sql.SQL(
 
 
 class AssignRecordPgcsPreconditionError(Exception):
-    def __init__(self, sample: list[str], count: int) -> None:
+    def __init__(self, sample: list[int], count: int) -> None:
         self.sample = sample
         self.count = count
 
@@ -118,7 +118,7 @@ def sample_query(selection: SubmitSelection) -> sql.Composed:
     frm, predicate = _filtered(selection)
     return sql.SQL(
         """
-        SELECT r.id::text AS record_id,
+        SELECT r.id AS record_id,
                CASE WHEN {is_existing} THEN {pgc} END AS pgc,
                {outcome} AS outcome,
                CASE WHEN {is_existing} THEN {parameters} END AS parameters
@@ -170,8 +170,8 @@ def estimate_eligible_rate_query(selection: SubmitSelection) -> sql.Composed:
         """
     ).format(
         passes=passes,
-        raw=sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(selection.table_name)),
-        id_col=sql.Identifier("hyperleda_internal_id"),
+        raw=sql.SQL("{}.{}").format(sql.Identifier(rawdata.RAWDATA_SCHEMA), sql.Identifier(selection.table_name)),
+        id_col=sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
         row_filter=selection.row_filter,
     )
 
@@ -182,8 +182,8 @@ def create_plan_query(selection: SubmitSelection) -> sql.Composed:
     if selection.row_filter is not None:
         row_parts.append(selection.row_filter)
         raw_join = sql.SQL("JOIN {raw} raw ON raw.{id_col} = r.id").format(
-            raw=sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(selection.table_name)),
-            id_col=sql.Identifier("hyperleda_internal_id"),
+            raw=sql.SQL("{}.{}").format(sql.Identifier(rawdata.RAWDATA_SCHEMA), sql.Identifier(selection.table_name)),
+            id_col=sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
         )
     meta_parts: list[sql.Composable] = [ELIGIBLE_META]
     outcome = _outcome_predicate(selection)
@@ -193,14 +193,12 @@ def create_plan_query(selection: SubmitSelection) -> sql.Composed:
     # instead of once per predicate.
     return sql.SQL(
         """
-        CREATE TEMP TABLE submit_plan AS
         SELECT
-            row_number() OVER (ORDER BY meta.rid) AS n,
-            meta.rid,
+            row_number() OVER (ORDER BY meta.record_id) AS n,
             meta.record_id,
             CASE WHEN {is_new} THEN NULL ELSE {pgc} END AS pgc
         FROM (
-            SELECT r.ctid AS rid, r.id AS record_id, c.metadata::jsonb AS j
+            SELECT r.id AS record_id, c.metadata::jsonb AS j
             FROM layer0.records r
             JOIN layer0.crossmatch c ON c.record_id = r.id
             {raw_join}
@@ -208,7 +206,7 @@ def create_plan_query(selection: SubmitSelection) -> sql.Composed:
             OFFSET 0
         ) meta
         WHERE {meta_predicate}
-        ORDER BY meta.rid
+        ORDER BY meta.record_id
         """
     ).format(
         is_new=IS_NEW,
@@ -223,12 +221,13 @@ SUBMIT_PLAN_BATCH = sql.SQL(
     """
     WITH batch AS (
         SELECT
-            r.ctid AS rid,
+            r.id AS record_id,
             p.pgc IS NULL AS is_new,
             COALESCE(p.pgc, nextval(pg_get_serial_sequence('common.pgc', 'id'))::int) AS pgc
         FROM submit_plan p
-        JOIN layer0.records r ON r.ctid = p.rid
-        WHERE p.n > %s AND p.n <= %s AND r.id = p.record_id AND r.pgc IS NULL
+        JOIN layer0.records r ON r.id = p.record_id
+        WHERE p.n > %s AND p.n <= %s AND r.pgc IS NULL
+        ORDER BY p.n
         FOR UPDATE OF r
     ),
     minted AS (
@@ -238,7 +237,7 @@ SUBMIT_PLAN_BATCH = sql.SQL(
         UPDATE layer0.records r
         SET pgc = b.pgc
         FROM batch b
-        WHERE r.ctid = b.rid
+        WHERE r.id = b.record_id
         RETURNING r.pgc, b.is_new
     ),
     changes AS (
@@ -265,8 +264,8 @@ def _filtered(selection: SubmitSelection) -> tuple[sql.Composable, sql.Composabl
             """
         ).format(
             meta=_META_LATERAL,
-            raw=sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(selection.table_name)),
-            id_col=sql.Identifier("hyperleda_internal_id"),
+            raw=sql.SQL("{}.{}").format(sql.Identifier(rawdata.RAWDATA_SCHEMA), sql.Identifier(selection.table_name)),
+            id_col=sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
         )
     parts: list[sql.Composable] = [ELIGIBLE]
     if selection.row_filter is not None:
@@ -317,7 +316,7 @@ def _parameter_checks(names: Sequence[str]) -> sql.Composable:
     return sql.SQL(" AND ").join(checks)
 
 
-def assign_record_pgcs(storage: postgres.PgStorage, record_ids: list[str]) -> None:
+def assign_record_pgcs(storage: postgres.PgStorage, record_ids: Sequence[int]) -> None:
     if not record_ids:
         return
 
@@ -332,18 +331,16 @@ def assign_record_pgcs(storage: postgres.PgStorage, record_ids: list[str]) -> No
         """
     ).format(multi=MULTI_CANDIDATE)
     with storage.get_connection().cursor() as cur:
-        cur.execute("CREATE TEMP TABLE submit_staging (record_id text PRIMARY KEY) ON COMMIT DROP")
+        cur.execute("CREATE TEMP TABLE submit_staging (record_id bigint PRIMARY KEY) ON COMMIT DROP")
         with cur.copy("COPY submit_staging (record_id) FROM STDIN") as copy:
             for record_id in record_ids:
                 copy.write_row((record_id,))
 
-    invalid_rows = storage.query(
-        sql.SQL("SELECT s.record_id::text AS record_id {frm} LIMIT 101").format(frm=invalid_from)
-    )
+    invalid_rows = storage.query(sql.SQL("SELECT s.record_id AS record_id {frm} LIMIT 101").format(frm=invalid_from))
     if invalid_rows:
         count_row = storage.query_one(sql.SQL("SELECT COUNT(*)::int AS cnt {frm}").format(frm=invalid_from))
         raise AssignRecordPgcsPreconditionError(
-            sample=[row["record_id"] for row in invalid_rows[:100]],
+            sample=[int(row["record_id"]) for row in invalid_rows[:100]],
             count=int(count_row["cnt"]),
         )
 
@@ -360,7 +357,7 @@ def assign_record_pgcs(storage: postgres.PgStorage, record_ids: list[str]) -> No
     storage.exec(
         """
         CREATE TEMP TABLE submit_assign (
-            record_id text PRIMARY KEY,
+            record_id bigint PRIMARY KEY,
             table_id int NOT NULL,
             pgc int NOT NULL
         ) ON COMMIT DROP
@@ -419,7 +416,7 @@ def assign_record_pgcs(storage: postgres.PgStorage, record_ids: list[str]) -> No
 
     missing = storage.query(
         """
-        SELECT a.record_id::text AS record_id
+        SELECT a.record_id AS record_id
         FROM submit_assign a
         WHERE NOT EXISTS (SELECT 1 FROM common.pgc p WHERE p.id = a.pgc)
         LIMIT 101
@@ -434,11 +431,10 @@ def assign_record_pgcs(storage: postgres.PgStorage, record_ids: list[str]) -> No
             """
         )
         raise AssignRecordPgcsPreconditionError(
-            sample=[row["record_id"] for row in missing[:100]],
+            sample=[int(row["record_id"]) for row in missing[:100]],
             count=int(count_row["cnt"]),
         )
 
-    storage.exec("SET LOCAL session_replication_role = replica")
     storage.exec(
         """
         UPDATE layer0.records r
@@ -464,7 +460,7 @@ def _preview_parameters(raw: Any) -> dict[str, bool | None]:
 def preview_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
         {
-            "record_id": row["record_id"],
+            "record_id": int(row["record_id"]),
             "pgc": None if row["pgc"] is None else int(row["pgc"]),
             "outcome": row["outcome"],
             "parameters": _preview_parameters(row.get("parameters")),
@@ -475,54 +471,39 @@ def preview_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: SubmitSelection) -> int:
     storage.exec("DROP TABLE IF EXISTS submit_plan")
+    storage.exec(
+        """
+        CREATE TEMP TABLE submit_plan (
+            n bigint PRIMARY KEY,
+            record_id bigint NOT NULL,
+            pgc int NULL
+        )
+        """
+    )
     storage.exec("SET LOCAL work_mem = '256MB'")
-    storage.exec(create_plan_query(selection), params=[table_id])
+    storage.exec(
+        sql.SQL("INSERT INTO submit_plan (n, record_id, pgc) {query}").format(query=create_plan_query(selection)),
+        params=[table_id],
+    )
     missing_from = sql.SQL(
         """
         FROM submit_plan p
         WHERE p.pgc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM common.pgc g WHERE g.id = p.pgc)
         """
     )
-    missing = storage.query(sql.SQL("SELECT p.record_id::text AS record_id {frm} LIMIT 101").format(frm=missing_from))
+    missing = storage.query(sql.SQL("SELECT p.record_id AS record_id {frm} LIMIT 101").format(frm=missing_from))
     if missing:
         count_row = storage.query_one(sql.SQL("SELECT COUNT(*)::int AS cnt {frm}").format(frm=missing_from))
         raise AssignRecordPgcsPreconditionError(
-            sample=[row["record_id"] for row in missing[:100]],
+            sample=[int(row["record_id"]) for row in missing[:100]],
             count=int(count_row["cnt"]),
         )
-    storage.exec("CREATE UNIQUE INDEX ON submit_plan (n)")
     storage.exec("ANALYZE submit_plan")
-    total = int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
-    if total >= PREWARM_THRESHOLD:
-        _prewarm(storage)
-    return total
-
-
-PREWARM_THRESHOLD = 50_000
-
-# Every updated record inserts into these indexes at a random leaf page. Reading them sequentially up front is far
-# cheaper on spinning disks than one random read per record.
-_PREWARM_INDEXES = (
-    "layer0.objects_pkey",
-    "layer0.layer0_records_id_pgc_not_null",
-    "layer0.layer0_records_pgc_idx",
-)
-
-
-def _prewarm(storage: postgres.PgStorage) -> None:
-    for index in _PREWARM_INDEXES:
-        storage.query("SELECT pg_prewarm(%s::regclass)", params=[index])
-    storage.query(
-        """
-        SELECT pg_prewarm('layer0.records'::regclass, 'buffer', 'main', MIN(b), MAX(b))
-        FROM (SELECT (rid::text::point)[0]::bigint AS b FROM submit_plan) blocks
-        """
-    )
+    return int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
 
 
 def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int]:
     storage.exec("SET LOCAL synchronous_commit = off")
-    storage.exec("SET LOCAL session_replication_role = replica")
     row = storage.query_one(SUBMIT_PLAN_BATCH, params=[start, stop])
     new, existing = int(row["new"]), int(row["existing"])
     if new + existing:

@@ -1,32 +1,10 @@
+import math
+
+import numpy as np
 import pytest
 
-from app.lib.crossmatch.selection import select_inputs
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.specs import adminapi as spec
-
-
-def _row(
-    rid: str,
-    ra: float,
-    dec: float,
-    *,
-    pgcs: list[int] | None = None,
-    design: str | None = None,
-    same_name_pgcs: list[int] | None = None,
-    claimed_pgc: int | None = None,
-) -> dict:
-    neighbors = pgcs or []
-    return {
-        "id": rid,
-        "claimed_pgc": claimed_pgc,
-        "ra": ra,
-        "dec": dec,
-        "design": design,
-        "same_name_pgcs": same_name_pgcs,
-        "neighbor_pgcs": neighbors or None,
-        "neighbor_ras": [ra] * len(neighbors),
-        "neighbor_decs": [dec] * len(neighbors),
-        "neighbor_designs": [design] * len(neighbors),
-    }
 
 
 def test_select_crossmatch_params_require_channel() -> None:
@@ -38,61 +16,83 @@ def test_select_crossmatch_params_require_channel() -> None:
     assert params.use_names is True
 
 
-def test_select_inputs_unions_channels() -> None:
-    inputs = [
-        _row("a", 10.0, 20.0, pgcs=[100], design="NGC 1", same_name_pgcs=[200], claimed_pgc=300),
-        _row("b", 180.0, 0.0),
-    ]
-    selected = {
-        item.record_id: item
-        for item in select_inputs(
-            inputs,
-            use_coordinates=True,
-            use_names=True,
-            pgc_column="pgc",
-            radius_deg=30 / 3600,
-            layer2_pgcs=lambda pgcs: set(pgcs),
-        )
-    }
-    assert selected["a"].candidates == [100, 200, 300]
-    assert selected["b"].candidates == []
-
-
-def test_select_inputs_respects_channel_flags() -> None:
-    inputs = [_row("a", 10.0, 20.0, pgcs=[100], same_name_pgcs=[200], claimed_pgc=300)]
-    coords_only = select_inputs(
-        inputs,
+def test_build_channels_respects_flags() -> None:
+    all_channels = crossmatch_selection.build_channels(
         use_coordinates=True,
+        radius_deg=30.0 / 3600.0,
+        use_names=True,
+        pgc_column="pgc",
+    )
+    assert [ch.name for ch in all_channels] == ["coordinates", "names", "claimed_pgc"]
+
+    coords_only = crossmatch_selection.build_channels(
+        use_coordinates=True,
+        radius_deg=30.0 / 3600.0,
         use_names=False,
         pgc_column=None,
-        radius_deg=30 / 3600,
-        layer2_pgcs=lambda _: set(),
-    )[0]
-    names_only = select_inputs(
-        inputs,
+    )
+    assert [ch.name for ch in coords_only] == ["coordinates"]
+
+    names_only = crossmatch_selection.build_channels(
         use_coordinates=False,
+        radius_deg=1.0 / 3600.0,
         use_names=True,
         pgc_column=None,
-        radius_deg=30 / 3600,
-        layer2_pgcs=lambda _: set(),
-    )[0]
-    pgc_only = select_inputs(
-        inputs,
+    )
+    assert [ch.name for ch in names_only] == ["names"]
+
+    pgc_only = crossmatch_selection.build_channels(
         use_coordinates=False,
+        radius_deg=1.0 / 3600.0,
         use_names=False,
         pgc_column="pgc",
-        radius_deg=30 / 3600,
-        layer2_pgcs=lambda pgcs: set(pgcs),
-    )[0]
-    unknown_pgc = select_inputs(
-        inputs,
-        use_coordinates=False,
-        use_names=False,
-        pgc_column="pgc",
-        radius_deg=30 / 3600,
-        layer2_pgcs=lambda _: set(),
-    )[0]
-    assert coords_only.candidates == [100]
-    assert names_only.candidates == [200]
-    assert pgc_only.candidates == [300]
-    assert unknown_pgc.candidates == []
+    )
+    assert [ch.name for ch in pgc_only] == ["claimed_pgc"]
+
+
+def test_merge_channel_pairs_unions_and_deduplicates() -> None:
+    coords = np.array([(2, 200), (1, 100), (1, 200)], dtype=crossmatch_selection.PAIR_DTYPE)
+    names = np.array([(1, 200), (1, 300)], dtype=crossmatch_selection.PAIR_DTYPE)
+    claimed = np.array([(1, 100), (3, 400)], dtype=crossmatch_selection.PAIR_DTYPE)
+
+    rids, pgcs = crossmatch_selection.merge_channel_pairs([coords, names, claimed])
+    assert list(zip(rids.tolist(), pgcs.tolist(), strict=True)) == [
+        (1, 100),
+        (1, 200),
+        (1, 300),
+        (2, 200),
+        (3, 400),
+    ]
+
+
+def test_filter_pairs_to_ids() -> None:
+    pairs = np.array([(1, 100), (2, 200), (4, 400), (5, 500)], dtype=crossmatch_selection.PAIR_DTYPE)
+    eligible = np.array([1, 3, 4], dtype=np.int64)
+    filtered = crossmatch_selection.filter_pairs_to_ids(pairs, eligible)
+    assert list(zip(filtered["record_id"].tolist(), filtered["pgc"].tolist(), strict=True)) == [
+        (1, 100),
+        (4, 400),
+    ]
+
+
+def test_spherical_distance_handles_ra_wraparound_and_poles() -> None:
+    wrap_dist_arcsec = crossmatch_selection.spherical_distance_deg(359.999, 0.0, 0.001, 0.0) * 3600.0
+    assert wrap_dist_arcsec == pytest.approx(7.2, rel=1e-6)
+
+    pole_dist_arcsec = crossmatch_selection.spherical_distance_deg(0.0, 89.995, 180.0, 89.995) * 3600.0
+    assert pole_dist_arcsec == pytest.approx(36.0, rel=1e-6)
+
+
+def test_compute_zone_grid_packs_into_int32_for_all_radii() -> None:
+    for radius_arcsec in (0.01, 1.0, 30.0, 60.0, 3600.0):
+        zone_height, zmin, cells = crossmatch_selection.compute_zone_grid(radius_arcsec / 3600.0)
+        assert zone_height > 0
+        assert cells[0] == 1
+        assert cells[-1] == 1
+        max_zidx = len(cells)
+        max_cell = max(cells)
+        assert max_zidx < 32768
+        assert max_cell < 65536
+        assert ((max_zidx << 16) | max_cell) < 2**31
+        assert (math.floor(-90.0 / zone_height - 0.5)) - zmin + 1 >= 1
+        assert (math.floor(90.0 / zone_height - 0.5) + 1) - zmin + 1 <= len(cells)

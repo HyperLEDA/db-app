@@ -6,13 +6,12 @@ import pydantic
 import structlog
 
 from app.catalogs import layer0, layer1
-from app.lib import formula
+from app.lib import structured_upload_formula
 from app.lib.storage import sql_row_filter
 from app.specs import adminapi as spec
 from app.tasks import artifacts, layer2_common, repository
 
 _RESERVED_PARAMETERS = frozenset({"table_name", "batch_size", "row_filter"})
-_SKIP_FOREIGN_KEYS_MIN_ROWS = 100_000
 
 
 def build_catalog_schema(repo: repository.Repository, catalog: layer1.Catalog) -> spec.CatalogSchema:
@@ -40,9 +39,12 @@ def build_catalog_params_model(schema: spec.CatalogSchema) -> type[pydantic.Base
             raise RuntimeError(f"catalog column {field.name!r} cannot be a task parameter")
         description = _field_description(field)
         if field.required:
-            field_defs[field.name] = (formula.ExpressionStr, pydantic.Field(description=description))
+            field_defs[field.name] = (structured_upload_formula.ExpressionStr, pydantic.Field(description=description))
         else:
-            field_defs[field.name] = (formula.ExpressionStr, pydantic.Field(default="", description=description))
+            field_defs[field.name] = (
+                structured_upload_formula.ExpressionStr,
+                pydantic.Field(default="", description=description),
+            )
     field_defs["batch_size"] = (
         int,
         pydantic.Field(default=10_000, ge=1, le=500_000, description="Rows read per batch"),
@@ -75,15 +77,20 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
         form = build_catalog_params_model(schema).model_validate(self._params)
         values = form.model_dump()
         expressions = _selected_expressions(schema, values)
-        parsed = {name: formula.parse(source) for name, source in expressions.items()}
-        needed = set().union(*(expr.referenced_columns for expr in parsed.values()))
+        parsed = {name: structured_upload_formula.parse(source) for name, source in expressions.items()}
+        needed = set().union(*(structured_upload_formula.referenced_columns(expr) for expr in parsed.values()))
         table_name = str(values["table_name"])
         raw_info = self.repository.get_table_metadata(layer0.RAWDATA_SCHEMA, table_name)
-        _require_columns(table_name, needed, set(raw_info.columns))
+        _require_columns(
+            table_name,
+            needed,
+            {name for name in raw_info.columns if not layer0.is_internal_column(name)},
+        )
         column_units = {name: col.unit for name, col in raw_info.columns.items() if col.unit}
         output_columns = [field.name for field in schema.fields if field.name in expressions]
         fields_by_name = {
-            field.name: formula.OutputField(field.name, field.data_type.value, field.unit) for field in schema.fields
+            field.name: structured_upload_formula.OutputField(field.name, field.data_type.value, field.unit)
+            for field in schema.fields
         }
         row_filter = sql_row_filter.row_filter_clause(str(values["row_filter"]))
         progress = artifacts.ProgressTracker("structured-upload-progress")
@@ -97,15 +104,14 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
             return
         processed = 0
         rows_written_total = 0
-        skip_foreign_keys = total > _SKIP_FOREIGN_KEYS_MIN_ROWS
-        fetch_columns = [name for name in sorted(needed) if name != layer0.INTERNAL_ID_COLUMN_NAME]
+        fetch_columns = [name for name in sorted(needed) if not layer0.is_internal_column(name)]
         run_started = time.perf_counter()
 
         def consume(rows: list[dict[str, Any]], *, done: int, span: int, **log_fields: Any) -> None:
             nonlocal processed, rows_written_total
             batch_started = time.perf_counter()
             processed += len(rows)
-            ids, data = formula.evaluate_batch(
+            ids, data = structured_upload_formula.evaluate_batch(
                 rows,
                 output_columns,
                 expressions,
@@ -122,7 +128,6 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
                     output_columns,
                     ids,
                     data,
-                    skip_foreign_keys=skip_foreign_keys,
                 )
                 rows_written = rows_kept
                 rows_written_total += rows_written
@@ -153,14 +158,14 @@ class StructuredCatalogUploadTask(layer2_common.Layer2StorageTask):
                 pages_done = min(start_page + pages_per_batch, total_pages)
                 consume(rows, done=pages_done, span=total_pages, start_page=start_page, pages=pages)
         else:
-            after_id = ""
+            after_id = 0
             batch_size = int(values["batch_size"])
             while True:
                 rows = self.repository.fetch_rawdata_keyset(table_name, fetch_columns, after_id, batch_size, row_filter)
                 if not rows:
                     break
                 consume(rows, done=min(processed + len(rows), total), span=total)
-                after_id = str(rows[-1][layer0.INTERNAL_ID_COLUMN_NAME])
+                after_id = int(rows[-1][layer0.INTERNAL_ID_COLUMN_NAME])
         if rows_written_total:
             self.repository.touch_table(table_name)
             # Bulk inserts rarely reach the autovacuum insert threshold; without this index-only scans hit the heap.

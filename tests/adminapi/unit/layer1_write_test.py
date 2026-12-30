@@ -19,7 +19,7 @@ def test_designation_save_passes_design_through() -> None:
     request = adminapi.SaveStructuredDataRequest(
         catalog="designation",
         columns=["design"],
-        ids=["r1"],
+        ids=["rec_1"],
         data=[["ngc905"]],
     )
     writer.save_data(request)
@@ -27,7 +27,7 @@ def test_designation_save_passes_design_through() -> None:
     repo.save_structured_data.assert_called_once_with(
         DesignationCatalogObject.layer1_table(),
         ["design"],
-        ["r1"],
+        [1],
         [["ngc905"]],
         conflict_keys=DesignationCatalogObject.layer1_primary_keys(),
     )
@@ -42,7 +42,7 @@ def test_non_designation_save_is_unaffected() -> None:
         catalog="icrs",
         columns=["ra", "dec"],
         units={"ra": "deg", "dec": "deg"},
-        ids=["r1"],
+        ids=["rec_1"],
         data=[[12.1, 0.1]],
     )
     writer.save_data(request)
@@ -50,7 +50,7 @@ def test_non_designation_save_is_unaffected() -> None:
     repo.save_structured_data.assert_called_once_with(
         ICRSCatalogObject.layer1_table(),
         ["ra", "dec"],
-        ["r1"],
+        [1],
         [[12.1, 0.1]],
         conflict_keys=ICRSCatalogObject.layer1_primary_keys(),
     )
@@ -86,7 +86,7 @@ def _run_preview(
             "icrs",
             "data",
             [
-                _preview_col("record_id", "text", not_null=True),
+                _preview_col("record_id", "bigint", not_null=True),
                 _preview_col("ra", "double precision", "deg", True),
                 _preview_col("dec", "double precision", "deg", True),
             ],
@@ -95,7 +95,8 @@ def _run_preview(
             "rawdata",
             "raw",
             [
-                _preview_col(_PREVIEW_ID, "text"),
+                _preview_col(_PREVIEW_ID, "bigint"),
+                _preview_col(layer0.ROW_HASH_COLUMN_NAME, "uuid"),
                 _preview_col("ra_h", "double precision", "hourangle"),
                 _preview_col("dec_d", "double precision", "deg"),
             ],
@@ -113,32 +114,33 @@ def _run_preview(
     return Layer1Writer(repo, mock.Mock()).preview_upload(request)
 
 
-def _preview_row(record_id: str, ra_h: float | None, dec_d: float | None) -> dict[str, Any]:
+def _preview_row(record_id: int, ra_h: float | None, dec_d: float | None) -> dict[str, Any]:
     return {_PREVIEW_ID: record_id, "ra_h": ra_h, "dec_d": dec_d}
 
 
 def test_preview_success() -> None:
     response = _run_preview(
         {"ra": 'col("ra_h")', "dec": 'col("dec_d")', "e_ra": ""},
-        [_preview_row("r1", 12.0, 30.0), _preview_row("r2", 6.0, -10.0)],
+        [_preview_row(1, 12.0, 30.0), _preview_row(2, 6.0, -10.0)],
     )
 
     assert response.errors == []
-    assert [r.record_id for r in response.rows] == ["r1", "r2"]
+    assert [r.record_id for r in response.rows] == [1, 2]
+    assert response.model_dump(mode="json")["rows"][0]["record_id"] == "rec_1"
     assert response.rows[0].inputs == {"dec_d": 30.0, "ra_h": 12.0}
     assert response.rows[0].outputs == pytest.approx({"ra": 180.0, "dec": 30.0})
     assert response.rows[1].outputs == pytest.approx({"ra": 90.0, "dec": -10.0})
 
 
 def test_preview_syntax_error_does_not_affect_other_fields() -> None:
-    response = _run_preview({"ra": 'col("ra_h")', "dec": "col("}, [_preview_row("r1", 12.0, 30.0)])
+    response = _run_preview({"ra": 'col("ra_h")', "dec": "col("}, [_preview_row(1, 12.0, 30.0)])
 
     assert [e.field for e in response.errors] == ["dec"]
     assert response.rows[0].outputs == pytest.approx({"ra": 180.0})
 
 
 def test_preview_missing_column() -> None:
-    response = _run_preview({"ra": 'col("ra_h")', "dec": 'col("nope")'}, [_preview_row("r1", 12.0, 30.0)])
+    response = _run_preview({"ra": 'col("ra_h")', "dec": 'col("nope")'}, [_preview_row(1, 12.0, 30.0)])
 
     assert len(response.errors) == 1
     assert response.errors[0].field == "dec"
@@ -146,16 +148,25 @@ def test_preview_missing_column() -> None:
     assert set(response.rows[0].outputs) == {"ra"}
 
 
+def test_preview_forbids_internal_dunder_column() -> None:
+    response = _run_preview({"ra": 'col("ra_h")', "dec": 'col("__row_hash")'}, [_preview_row(1, 12.0, 30.0)])
+
+    assert len(response.errors) == 1
+    assert response.errors[0].field == "dec"
+    assert "__row_hash" in response.errors[0].message
+
+
 def test_preview_row_failure_locates_record() -> None:
     response = _run_preview(
         {"ra": 'col("ra_h")', "dec": 'col("dec_d") / (col("dec_d") - 20 * deg) * deg'},
-        [_preview_row("r1", 12.0, 30.0), _preview_row("r2", 6.0, 20.0), _preview_row("r3", 3.0, 40.0)],
+        [_preview_row(1, 12.0, 30.0), _preview_row(2, 6.0, 20.0), _preview_row(3, 3.0, 40.0)],
     )
 
     assert len(response.errors) == 1
     error = response.errors[0]
     assert error.field == "dec"
-    assert error.record_id == "r2"
+    assert error.record_id == 2
+    assert error.model_dump(mode="json")["record_id"] == "rec_2"
     assert all("dec" not in row.outputs for row in response.rows)
     assert all("ra" in row.outputs for row in response.rows)
 
@@ -163,7 +174,7 @@ def test_preview_row_failure_locates_record() -> None:
 def test_preview_skips_rows_with_nulls() -> None:
     response = _run_preview(
         {"ra": 'col("ra_h")', "dec": 'col("dec_d")'},
-        [_preview_row("r1", 12.0, 30.0), _preview_row("r2", 6.0, None)],
+        [_preview_row(1, 12.0, 30.0), _preview_row(2, 6.0, None)],
     )
 
     assert response.errors == []
@@ -184,6 +195,6 @@ def test_preview_unknown_catalog_and_field() -> None:
 
 def test_preview_row_filter_counts() -> None:
     response = _run_preview(
-        {"ra": 'col("ra_h")', "dec": 'col("dec_d")'}, [_preview_row("r1", 1.0, 2.0)], "class = 'STAR'", (1, 4)
+        {"ra": 'col("ra_h")', "dec": 'col("dec_d")'}, [_preview_row(1, 1.0, 2.0)], "class = 'STAR'", (1, 4)
     )
     assert (response.eligible_count, response.total_count) == (1, 4)

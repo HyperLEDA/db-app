@@ -140,6 +140,8 @@ class PostgresTestStorage:
                     "truncate skipped", schema=table["table_schema"], table=table["table_name"], error=str(e)
                 )
 
+        self.storage.exec("ALTER SEQUENCE layer0.record_id_seq RESTART WITH 1")
+
         self.storage.exec("INSERT INTO layer2.last_update (dt, catalog) VALUES (to_timestamp(0), 'redshift')")
         self.storage.exec("INSERT INTO layer2.last_update (dt, catalog) VALUES (to_timestamp(0), 'morphology')")
         self.storage.exec("INSERT INTO layer2.last_update (dt, catalog) VALUES (to_timestamp(0), 'objects')")

@@ -27,10 +27,11 @@ def test_refresh_updates_only_stale_tables(
     storage, table_name = pg_storage.storage, "refresh_stats"
     bib_id = layer_seed.create_bibliography(storage, "123456", 2000, ["test"], "test")
     layer_seed.create_table(storage, table_name, bib_id)
-    layer_seed.register_records(storage, table_name, ["r1"])
+    layer_seed.register_records(storage, table_name, [1])
     storage.exec(
         sql.SQL(
-            "ALTER TABLE rawdata.{} ADD COLUMN name text, ADD COLUMN ra double precision, ADD COLUMN hl_south boolean"
+            "ALTER TABLE rawdata.{} ADD COLUMN __record_id bigint, ADD COLUMN __row_hash uuid, "
+            "ADD COLUMN name text, ADD COLUMN ra double precision, ADD COLUMN hl_south boolean"
         ).format(sql.Identifier(table_name))
     )
     storage.exec(

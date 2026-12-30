@@ -1,4 +1,5 @@
 TYPE_TEXT = "text"
+TYPE_UUID = "uuid"
 TYPE_INTEGER = "integer"
 TYPE_BIGINT = "bigint"
 TYPE_DOUBLE_PRECISION = "double precision"

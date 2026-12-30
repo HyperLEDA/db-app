@@ -8,7 +8,7 @@ from astropy import units as u
 from app.adminapi import repository
 from app.adminapi.clients.prefect import PrefectClient
 from app.catalogs import layer0, layer1
-from app.lib import formula
+from app.lib import formula, structured_upload_formula
 from app.lib.storage import sql_row_filter
 from app.lib.web.errors import NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
@@ -30,26 +30,30 @@ def _foreign_key_field(exc: psycopg.errors.ForeignKeyViolation) -> str:
 
 
 def _evaluate_field(
-    field: formula.OutputField,
+    field: structured_upload_formula.OutputField,
     source: str,
     expression: formula.Expression,
     columns: Mapping[str, formula.Value],
     column_units: Mapping[str, str],
     rows: Sequence[Mapping[str, Any]],
-    ids: Sequence[str],
+    ids: Sequence[int],
 ) -> tuple[list[Any], spec.PreviewFieldError | None]:
     try:
-        return formula.evaluate_field(field, source, expression, columns, column_units, rows, ids), None
+        return structured_upload_formula.evaluate_field(
+            field, source, expression, columns, column_units, rows, ids
+        ), None
     except RuntimeError as batch_error:
         error = spec.PreviewFieldError(field=field.name, message=str(batch_error))
 
     for row, record_id in zip(rows, ids, strict=True):
         row_columns = {
             column: formula.column_quantity([row[column]], column_units.get(column, ""))
-            for column in expression.referenced_columns
+            for column in structured_upload_formula.referenced_columns(expression)
         }
         try:
-            formula.evaluate_field(field, source, expression, row_columns, column_units, [row], [record_id])
+            structured_upload_formula.evaluate_field(
+                field, source, expression, row_columns, column_units, [row], [record_id]
+            )
         except RuntimeError as row_error:
             return [], spec.PreviewFieldError(field=field.name, message=str(row_error), record_id=record_id)
     return [], error
@@ -121,7 +125,9 @@ class Layer1Writer:
         fields_by_name = {}
         for col in layer1.writable_columns(layer1_info):
             field = spec.field_from_column(col)
-            fields_by_name[field.name] = formula.OutputField(field.name, field.data_type.value, field.unit)
+            fields_by_name[field.name] = structured_upload_formula.OutputField(
+                field.name, field.data_type.value, field.unit
+            )
 
         expressions = {name: source.strip() for name, source in request.expressions.items() if source.strip()}
         unknown = sorted(set(expressions) - set(fields_by_name))
@@ -133,15 +139,16 @@ class Layer1Writer:
             raise NotFoundError(entity_name="table", entity=request.table_name)
         column_units = {name: col.unit for name, col in raw_info.columns.items() if col.unit}
 
+        raw_columns = {name for name in raw_info.columns if not layer0.is_internal_column(name)}
         errors: list[spec.PreviewFieldError] = []
         parsed: dict[str, formula.Expression] = {}
         for name, source in expressions.items():
             try:
-                expression = formula.parse(source)
+                expression = structured_upload_formula.parse(source)
             except formula.ExpressionError as e:
                 errors.append(spec.PreviewFieldError(field=name, message=str(e)))
                 continue
-            missing = sorted(expression.referenced_columns - set(raw_info.columns))
+            missing = sorted(structured_upload_formula.referenced_columns(expression) - raw_columns)
             if missing:
                 errors.append(
                     spec.PreviewFieldError(
@@ -151,13 +158,17 @@ class Layer1Writer:
                 continue
             parsed[name] = expression
 
-        referenced = sorted(set().union(*(expr.referenced_columns for expr in parsed.values())))
-        fetch_columns = [name for name in referenced if name != layer0.INTERNAL_ID_COLUMN_NAME]
+        referenced = sorted(
+            set().union(*(structured_upload_formula.referenced_columns(expr) for expr in parsed.values()))
+        )
+        fetch_columns = [name for name in referenced if not layer0.is_internal_column(name)]
         row_filter = sql_row_filter.row_filter_clause(request.row_filter)
         eligible_count, total_count = self._repo.count_rawdata(request.table_name, row_filter)
         rows = self._repo.sample_rawdata(request.table_name, fetch_columns, request.limit, row_filter)
 
-        kept, ids, columns = formula.prepare_batch(rows, referenced, column_units, layer0.INTERNAL_ID_COLUMN_NAME)
+        kept, ids, columns = structured_upload_formula.prepare_batch(
+            rows, referenced, column_units, layer0.INTERNAL_ID_COLUMN_NAME
+        )
         outputs: dict[str, list[Any]] = {}
         if kept:
             for name, expression in parsed.items():
@@ -179,7 +190,7 @@ class Layer1Writer:
                 skipped_reason = f"null in {', '.join(nulls)}"
             preview_rows.append(
                 spec.PreviewRow(
-                    record_id=str(row[layer0.INTERNAL_ID_COLUMN_NAME]),
+                    record_id=int(row[layer0.INTERNAL_ID_COLUMN_NAME]),
                     inputs={column: _json_value(row.get(column)) for column in referenced},
                     outputs={}
                     if index is None

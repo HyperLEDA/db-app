@@ -4,7 +4,10 @@ from typing import Annotated, Any, Literal
 
 import pydantic
 
-from app.lib.storage import enums, mapping, postgres
+from app.lib.record_id import RecordId as RecordId
+from app.lib.record_id import format_record_id as format_record_id
+from app.lib.record_id import parse_record_id as parse_record_id
+from app.lib.storage import enums, mapping, postgres, rawdata
 
 DatatypeEnum = enum.StrEnum(
     "DatatypeEnum",
@@ -20,7 +23,7 @@ class WriteRequest(pydantic.BaseModel):
 
 
 def check_column_name(column_name: str) -> str:
-    if column_name == "hyperleda_internal_id":
+    if rawdata.is_internal_column(column_name):
         raise ValueError(f"Forbidden column name: {column_name}")
 
     return column_name
@@ -151,7 +154,7 @@ class SaveStructuredDataRequest(WriteRequest):
     catalog: str
     columns: list[str]
     units: dict[str, str] = {}
-    ids: list[str]
+    ids: list[RecordId]
     data: list[list[Any]]
 
 
@@ -216,7 +219,7 @@ class PreviewCrossmatchParameters(pydantic.BaseModel):
 
 
 class PreviewCrossmatchRow(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     parameters: PreviewCrossmatchParameters
     candidates: list[int]
     designation: str | None = None
@@ -287,7 +290,7 @@ class PreviewSelectCrossmatchCandidate(pydantic.BaseModel):
 
 
 class PreviewSelectCrossmatchRow(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     designation: str | None = None
     ra: float | None = None
     dec: float | None = None
@@ -350,7 +353,7 @@ class PreviewSubmitCrossmatchRequest(SubmitCrossmatchSelection):
 
 
 class PreviewSubmitCrossmatchRow(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     pgc: int | None = None
     outcome: str
     parameters: PreviewCrossmatchParameters
@@ -412,7 +415,7 @@ class PreviewSubmitCrossmatchV2Candidate(pydantic.BaseModel):
 
 
 class PreviewSubmitCrossmatchV2Row(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     outcome: str
     pgc: int | None = None
     candidates: list[PreviewSubmitCrossmatchV2Candidate] = pydantic.Field(default_factory=list)
@@ -455,7 +458,7 @@ class PreviewSubmitCrossmatchManualRequest(SubmitCrossmatchManualSelection):
 
 
 class PreviewSubmitCrossmatchManualRow(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     outcome: str
     pgc: int | None = None
     designation: str | None = None
@@ -480,11 +483,11 @@ class PreviewStructuredUploadRequest(pydantic.BaseModel):
 class PreviewFieldError(pydantic.BaseModel):
     field: str
     message: str
-    record_id: str | None = None
+    record_id: RecordId | None = None
 
 
 class PreviewRow(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     inputs: dict[str, Any]
     outputs: dict[str, Any]
     skipped_reason: str | None = None
@@ -543,7 +546,7 @@ class CreateSourceResponse(pydantic.BaseModel):
 
 
 class NewStatusPayload(pydantic.BaseModel):
-    record_ids: list[str]
+    record_ids: list[RecordId]
     triage_statuses: list[enums.RecordTriageStatus | None] = []
 
     @pydantic.model_validator(mode="after")
@@ -554,7 +557,7 @@ class NewStatusPayload(pydantic.BaseModel):
 
 
 class ExistingStatusPayload(pydantic.BaseModel):
-    record_ids: list[str]
+    record_ids: list[RecordId]
     pgcs: list[int]
     triage_statuses: list[enums.RecordTriageStatus | None] = []
 
@@ -568,7 +571,7 @@ class ExistingStatusPayload(pydantic.BaseModel):
 
 
 class CollidedStatusPayload(pydantic.BaseModel):
-    record_ids: list[str]
+    record_ids: list[RecordId]
     possible_matches: list[list[int]]
     triage_statuses: list[enums.RecordTriageStatus | None] = []
 
@@ -614,12 +617,12 @@ MAX_ASSIGN_RECORD_PGC_IDS = 200_000
 
 
 class RecordPgcAssignment(pydantic.BaseModel):
-    record_id: str
+    record_id: RecordId
     pgc: int | None = None
 
 
 class AssignRecordPgcsRequest(WriteRequest):
-    record_ids: list[str] | None = None
+    record_ids: list[RecordId] | None = None
     assignments: list[RecordPgcAssignment] | None = None
 
     @pydantic.model_validator(mode="after")

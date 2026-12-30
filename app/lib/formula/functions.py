@@ -8,9 +8,13 @@ import numpy as np
 from astropy import coordinates, time
 from astropy import units as u
 
-from app.lib import designation_normalization
+from app.lib import designation_normalization, statistics
 from app.lib.formula import values
 from app.lib.physics import velocity
+
+_CHI_SQUARED_TERM = np.vectorize(statistics.chi_squared_term, otypes=[np.float64])
+_COORDINATES_CHI_SQUARED = np.vectorize(statistics.coordinates_chi_squared, otypes=[np.float64])
+_CHI_SQUARED_SF = np.vectorize(statistics.chi_squared_sf, otypes=[np.float64])
 
 
 @final
@@ -212,6 +216,20 @@ def _round(x: object, ndigits: object) -> u.Quantity:
     return np.round(_to_quantity(x), int(_int(ndigits)))
 
 
+def _chi_squared_term(residual: object, error1: object, error2: object) -> np.ndarray:
+    delta = _to_quantity(residual)
+    return _CHI_SQUARED_TERM(
+        delta.value,
+        _to_quantity(error1).to_value(delta.unit),
+        _to_quantity(error2).to_value(delta.unit),
+    )
+
+
+def _chi_squared_sf(total: object, dof: object) -> np.ndarray:
+    dimensionless = u.Unit("")
+    return _CHI_SQUARED_SF(_to_quantity(total).to_value(dimensionless), _to_quantity(dof).to_value(dimensionless))
+
+
 def _coord_angle(value: object, name: str, *, hours_as_hourangle: bool) -> u.Quantity:
     text = value.data if isinstance(value, values.TextValue) else value
     if isinstance(text, str) or (isinstance(text, np.ndarray) and text.dtype.kind in "US"):
@@ -219,6 +237,38 @@ def _coord_angle(value: object, name: str, *, hours_as_hourangle: bool) -> u.Qua
     if hours_as_hourangle and isinstance(value, u.Quantity) and value.unit.is_equivalent(u.Unit("h")):
         return value.to_value(u.Unit("h")) * u.Unit("hourangle")
     return _as_angle(value, u.Unit("deg"))
+
+
+def _separation(ra1: object, dec1: object, ra2: object, dec2: object) -> u.Quantity:
+    return coordinates.angular_separation(
+        _coord_angle(ra1, "ra1", hours_as_hourangle=True),
+        _coord_angle(dec1, "dec1", hours_as_hourangle=False),
+        _coord_angle(ra2, "ra2", hours_as_hourangle=True),
+        _coord_angle(dec2, "dec2", hours_as_hourangle=False),
+    )
+
+
+def _coordinates_chi_squared(
+    ra1: object,
+    dec1: object,
+    e_ra1: object,
+    e_dec1: object,
+    ra2: object,
+    dec2: object,
+    e_ra2: object,
+    e_dec2: object,
+) -> np.ndarray:
+    degree = u.Unit("deg")
+    return _COORDINATES_CHI_SQUARED(
+        _coord_angle(ra1, "ra1", hours_as_hourangle=True).to_value(degree),
+        _coord_angle(dec1, "dec1", hours_as_hourangle=False).to_value(degree),
+        _coord_angle(e_ra1, "e_ra1", hours_as_hourangle=False).to_value(degree),
+        _coord_angle(e_dec1, "e_dec1", hours_as_hourangle=False).to_value(degree),
+        _coord_angle(ra2, "ra2", hours_as_hourangle=True).to_value(degree),
+        _coord_angle(dec2, "dec2", hours_as_hourangle=False).to_value(degree),
+        _coord_angle(e_ra2, "e_ra2", hours_as_hourangle=False).to_value(degree),
+        _coord_angle(e_dec2, "e_dec2", hours_as_hourangle=False).to_value(degree),
+    )
 
 
 def _parse_coord_frame(frame: object) -> str | coordinates.BaseCoordinateFrame:
@@ -316,8 +366,6 @@ def _to_heliocentric_cz(cz: object, ra: object, dec: object, frame: object) -> u
     return helio
 
 
-COL_FUNCTION = FunctionDef("col", "Rawdata column", placeholder='"${1:name}"')
-
 FUNCTIONS: tuple[FunctionDef, ...] = (
     FunctionDef("sin", "Sine (argument must be an angle)", np.sin),
     FunctionDef("cos", "Cosine (argument must be an angle)", np.cos),
@@ -338,6 +386,18 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
     FunctionDef("exp", "Exponential", _math(np.exp)),
     FunctionDef("log10", "Base-10 logarithm", _math(np.log10)),
     FunctionDef("ln", "Natural logarithm", _math(np.log)),
+    FunctionDef(
+        "chi_squared_term",
+        "Squared residual divided by the combined variance. Invalid inputs yield NaN",
+        _chi_squared_term,
+        placeholder="${1:residual}, ${2:error1}, ${3:error2}",
+    ),
+    FunctionDef(
+        "chi_squared_sf",
+        "Chi-squared upper-tail probability for 1, 2, or 3 degrees of freedom. Invalid inputs yield NaN",
+        _chi_squared_sf,
+        placeholder="${1:total}, ${2:dof}",
+    ),
     FunctionDef("pow", "Raise x to the power y", _math(np.power), placeholder="${1:x}, ${2:y}"),
     FunctionDef("max", "Larger of two values", _extremum(np.maximum), placeholder="${1:x}, ${2:y}"),
     FunctionDef("min", "Smaller of two values", _extremum(np.minimum), placeholder="${1:x}, ${2:y}"),
@@ -353,6 +413,7 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
         placeholder="${1:cond}, ${2:then}, ${3:else}",
     ),
     FunctionDef("abs", "Absolute value", _math(np.abs)),
+    FunctionDef("isfinite", "True where the value is finite", np.isfinite),
     FunctionDef("floor", "Round down to an integer, keeping units", _math(np.floor)),
     FunctionDef("ceil", "Round up to an integer, keeping units", _math(np.ceil)),
     FunctionDef(
@@ -448,9 +509,21 @@ FUNCTIONS: tuple[FunctionDef, ...] = (
     FunctionDef(
         "to_deg",
         'Convert to degrees; e.g. "00 02 08.4" (hourangle), "+16 35 13" (deg), "00h02m08.4s". '
-        "Slow on text, parses each value separately. Prefer numeric columns with units, "
-        'e.g. col("ra") or col("ra_h") / unit("h") * 15 * deg',
+        "Text is parsed value by value. Prefer numeric angles with units.",
         _to_deg,
+    ),
+    FunctionDef(
+        "separation",
+        "Angular separation between two positions in the same frame; dimensionless inputs are degrees",
+        _separation,
+        placeholder="${1:ra1}, ${2:dec1}, ${3:ra2}, ${4:dec2}",
+    ),
+    FunctionDef(
+        "coordinates_chi_squared",
+        "Chi-squared for two sky positions with projected RA and Dec uncertainties. "
+        "Bare numbers are degrees. Invalid inputs yield NaN",
+        _coordinates_chi_squared,
+        placeholder="${1:ra1}, ${2:dec1}, ${3:e_ra1}, ${4:e_dec1}, ${5:ra2}, ${6:dec2}, ${7:e_ra2}, ${8:e_dec2}",
     ),
     FunctionDef(
         "to_icrs_ra",

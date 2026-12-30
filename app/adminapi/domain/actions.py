@@ -17,7 +17,7 @@ from app.lib.tap import types as tap_types
 from app.lib.web import errors
 from app.specs import adminapi as spec
 
-_ADMIN_TAP_SYNC_QUERY_TIMEOUT_SECONDS = 120
+_ADMIN_TAP_SYNC_QUERY_TIMEOUT_SECONDS = 600
 
 
 def _json_cell(value: object) -> object:

@@ -1,5 +1,4 @@
 import datetime
-import uuid
 from unittest import mock
 
 import pytest
@@ -35,19 +34,18 @@ def storage_repo() -> tuple[mock.MagicMock, repository.Repository]:
         ),
         ({"limit": 10}, 'SELECT * FROM "rawdata"."ironman" LIMIT %s'),
         (
-            {"offset": uuid.uuid4()},
-            'SELECT * FROM "rawdata"."ironman" WHERE "hyperleda_internal_id" > %s',
+            {"offset": 42},
+            'SELECT * FROM "rawdata"."ironman" WHERE "__record_id" > %s',
         ),
         (
             {
                 "columns": ["one", "two"],
                 "order_column": "one",
                 "order_direction": "desc",
-                "offset": uuid.uuid4(),
+                "offset": 42,
                 "limit": 10,
             },
-            'SELECT "one","two" FROM "rawdata"."ironman" WHERE "hyperleda_internal_id" > %s'
-            ' ORDER BY "one" DESC LIMIT %s',
+            'SELECT "one","two" FROM "rawdata"."ironman" WHERE "__record_id" > %s ORDER BY "one" DESC LIMIT %s',
         ),
     ],
     ids=["no kwargs", "with columns", "with order by", "with limit", "with offset", "with all"],

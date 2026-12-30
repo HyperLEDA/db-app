@@ -5,6 +5,7 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from typing import Any, LiteralString, final
 
 import numpy as np
+import numpy.typing as npt
 import psycopg
 import structlog
 from astropy import table
@@ -1039,7 +1040,7 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         table_name: str,
         columns: Sequence[str],
-        after_id: str,
+        after_id: int,
         limit: int,
         row_filter: sql.Composable,
     ) -> list[dict[str, Any]]:
@@ -1072,18 +1073,12 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         catalog: layer1.Catalog,
         columns: Sequence[str],
-        ids: Sequence[str],
+        ids: Sequence[int],
         data: list[list[Any]],
-        *,
-        skip_foreign_keys: bool = False,
     ) -> None:
         object_cls = layer1.get_catalog_object_type(catalog)
         try:
             with self.with_tx():
-                # Large uploads skip per-row FK triggers; IDs already come from layer0/rawdata.
-                # Small uploads keep FK checks out of caution.
-                if skip_foreign_keys:
-                    self._storage.exec("SET LOCAL session_replication_role = replica")
                 layer1.save_structured_data(
                     self._storage,
                     object_cls.layer1_table(),
@@ -1295,9 +1290,7 @@ class Repository(postgres.TransactionalPGRepository):
 
     def get_column_progress(self, table_name: str) -> dict[str, table_statistics.ColumnProgress]:
         meta = self.get_table_metadata(layer0.RAWDATA_SCHEMA, table_name)
-        columns = [
-            (name, info.data_type) for name, info in meta.columns.items() if name != layer0.INTERNAL_ID_COLUMN_NAME
-        ]
+        columns = [(name, info.data_type) for name, info in meta.columns.items() if not layer0.is_internal_column(name)]
         if not columns:
             return {}
 
@@ -1407,16 +1400,15 @@ class Repository(postgres.TransactionalPGRepository):
         object_cls = layer1.get_catalog_object_type(catalog)
         layer1_table = object_cls.layer1_table()
         where_clause, params = _progress_table_filter(table_names)
+        exists_predicate = f"EXISTS (SELECT 1 FROM {layer1_table} AS d WHERE d.record_id = r.id)"
+        filter_clause = f"{where_clause} AND {exists_predicate}" if where_clause else f"WHERE {exists_predicate}"
         rows = self._storage.query(
             f"""
             SELECT t.table_name, COUNT(*) AS structured
-            FROM (
-                SELECT DISTINCT record_id
-                FROM {layer1_table}
-            ) AS d
-            JOIN layer0.records AS r ON r.id = d.record_id
-            JOIN layer0.tables AS t ON r.table_id = t.id
-            {where_clause}
+            FROM layer0.tables AS t
+            JOIN layer0.records AS r
+                ON r.table_id = t.id
+            {filter_clause}
             GROUP BY t.table_name, t.id
             """,
             params=params,
@@ -1461,31 +1453,38 @@ class Repository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
-        with self._crossmatch_cursor("crossmatch_input", query, table_id, radius_deg, bulk=bulk) as source:
+        with self._crossmatch_cursor("crossmatch_input", query, table_id, radius_deg) as source:
             yield source
 
-    @contextlib.contextmanager
-    def select_crossmatch_source(
+    def select_crossmatch_records(
         self,
-        table_id: int,
         table_name: str,
-        row_filter: sql.Composable | None,
-        pgc_column: str | None,
-        radius_deg: float,
-        record_count: int,
-        *,
-        use_coordinates: bool,
-        use_names: bool,
-    ) -> Generator[CrossmatchSource]:
-        bulk = record_count > crossmatch_query.BULK_THRESHOLD
-        query = crossmatch_query.select_crossmatch_input(
-            crossmatch_query.table_records(table_name, row_filter, pgc_column),
-            use_coordinates=use_coordinates,
-            use_names=use_names,
-            bulk=bulk,
-        )
-        with self._crossmatch_cursor("select_crossmatch_input", query, table_id, radius_deg, bulk=bulk) as source:
-            yield source
+        row_filter: sql.Composable | None = None,
+    ) -> tuple[int, npt.NDArray[np.int64]]:
+        table_id = layer0.require_table_id(self._storage, table_name)
+        eligible_ids = crossmatch_selection.load_eligible_record_ids(self._storage, table_id, table_name, row_filter)
+        return table_id, eligible_ids
+
+    def run_select_crossmatch_channel(
+        self,
+        channel: crossmatch_selection.SearchChannel,
+        scope: crossmatch_selection.SelectionScope,
+        eligible_ids: npt.NDArray[np.int64],
+    ) -> npt.NDArray[np.void]:
+        return crossmatch_selection.execute_channel(self._storage, channel, scope, eligible_ids)
+
+    def write_select_crossmatch_batch(
+        self,
+        batch_ids: npt.NDArray[np.int64],
+        hit_rids: npt.NDArray[np.int64],
+        hit_pgcs: npt.NDArray[np.int32],
+    ) -> tuple[int, int]:
+        with self.with_tx():
+            return crossmatch_selection.write_selection_batch(self._storage, batch_ids, hit_rids, hit_pgcs)
+
+    def touch_crossmatch_table(self, table_id: int) -> None:
+        with self.with_tx():
+            layer0.touch_tables(self._storage, [table_id])
 
     @contextlib.contextmanager
     def _crossmatch_cursor(
@@ -1494,15 +1493,10 @@ class Repository(postgres.TransactionalPGRepository):
         query: sql.Composable,
         table_id: int,
         radius_deg: float,
-        *,
-        bulk: bool,
     ) -> Generator[CrossmatchSource]:
         with self._storage.get_pool().connection() as conn:
-            # Index lookups by record_id are random disk reads; hash joins over sequential scans are far cheaper
-            # for whole tables. WITH HOLD materializes the result at commit so no snapshot is held while batching.
+            # WITH HOLD materializes the result at commit so no snapshot is held while batching.
             with conn.transaction():
-                if bulk:
-                    conn.execute("SET LOCAL enable_nestloop = off")
                 conn.execute("SET LOCAL cursor_tuple_fraction = 1")
                 conn.execute("SET LOCAL jit = off")
                 # RA above 180 deg is valid but makes PostGIS emit a NOTICE per row when casting to geography.
@@ -1526,9 +1520,6 @@ class Repository(postgres.TransactionalPGRepository):
                 conn.execute("SET jit = off")
                 with conn.transaction():
                     table_id = layer0.require_table_id(self._storage, selection.table_name)
-                    # Index lookups by record_id are random disk reads; hash joins over sequential scans are far
-                    # cheaper for whole tables.
-                    conn.execute("SET LOCAL enable_nestloop = off")
                     total = crossmatch_submit.create_submit_plan(self._storage, table_id, selection)
                 yield table_id, total
             finally:
@@ -1552,17 +1543,15 @@ class Repository(postgres.TransactionalPGRepository):
         self,
         table_id: int,
         selection: crossmatch_submit_v2.SubmitV2Selection,
-        record_count: int,
     ) -> Generator[crossmatch_submit_v2.SubmitV2Source]:
-        bulk = record_count > crossmatch_query.BULK_THRESHOLD
-        with crossmatch_submit_v2.stream_table_pairs(self._storage, table_id, selection, bulk=bulk) as source:
+        with crossmatch_submit_v2.stream_table_pairs(self._storage, table_id, selection) as source:
             yield source
 
     def write_submit_crossmatch_v2_batch(
         self,
         table_id: int,
-        new_ids: Sequence[str],
-        existing_pairs: Sequence[tuple[str, int]],
+        new_ids: Sequence[int],
+        existing_pairs: Sequence[tuple[int, int]],
     ) -> tuple[int, int]:
         if not new_ids and not existing_pairs:
             return 0, 0
@@ -1584,7 +1573,6 @@ class Repository(postgres.TransactionalPGRepository):
                 conn.execute("SET jit = off")
                 with conn.transaction():
                     table_id = layer0.require_table_id(self._storage, selection.table_name)
-                    conn.execute("SET LOCAL enable_nestloop = off")
                     total = crossmatch_submit_manual.create_submit_plan(self._storage, table_id, selection)
                 yield table_id, total
             finally:
@@ -1601,19 +1589,12 @@ class Repository(postgres.TransactionalPGRepository):
     def set_crossmatch_results(
         self,
         table_id: int,
-        rows: Sequence[tuple[str, enums.RecordTriageStatus, Sequence[int | tuple[int, ParameterMatches]]]],
+        rows: Sequence[tuple[int, enums.RecordTriageStatus, Sequence[int | tuple[int, ParameterMatches]]]],
     ) -> None:
         if not rows:
             return
         with self.with_tx():
             crossmatch_data.write_crossmatch_rows(self._storage, rows)
-            layer0.touch_tables(self._storage, [table_id])
-
-    def set_crossmatch_candidates(self, table_id: int, rows: Sequence[tuple[str, Sequence[int]]]) -> None:
-        if not rows:
-            return
-        with self.with_tx():
-            crossmatch_selection.write_candidate_rows(self._storage, rows)
             layer0.touch_tables(self._storage, [table_id])
 
 

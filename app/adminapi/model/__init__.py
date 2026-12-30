@@ -2,6 +2,7 @@ from app.adminapi.model.bibliography import Bibliography
 from app.adminapi.model.records import (
     DesignationRecord,
     ICRSRecord,
+    Layer2Object,
     NatureRecord,
     RedshiftRecord,
 )
@@ -20,6 +21,7 @@ __all__ = [
     "ColumnProgress",
     "DesignationRecord",
     "ICRSRecord",
+    "Layer2Object",
     "Layer0CreationResponse",
     "Layer0RawData",
     "Layer0TableListItem",

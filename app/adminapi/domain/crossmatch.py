@@ -1,5 +1,5 @@
 import random
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Callable
 from typing import final
 
@@ -8,6 +8,8 @@ import pydantic
 from app.adminapi import repository
 from app.adminapi.clients.prefect import PrefectClient
 from app.catalogs import layer0
+from app.lib import formula
+from app.lib.crossmatch import selection as crossmatch_selection
 from app.lib.crossmatch import submit as crossmatch_submit
 from app.lib.crossmatch import submit_manual as crossmatch_submit_manual
 from app.lib.crossmatch import submit_v2 as crossmatch_submit_v2
@@ -21,7 +23,6 @@ from app.lib.crossmatch.matching import (
 from app.lib.crossmatch.models import MatchedRecord
 from app.lib.crossmatch.parameters import parameters_payload
 from app.lib.crossmatch.resolver import Resolver
-from app.lib.crossmatch.selection import SelectedRecord, select_inputs
 from app.lib.storage import enums, sql_row_filter
 from app.lib.web.errors import ConflictError, InternalError, NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
@@ -32,8 +33,8 @@ _PREVIEW_V2_ROW_LIMIT = 20
 
 
 def _append_crossmatch_rows(
-    rows: list[tuple[str, enums.RecordTriageStatus, list[int]]],
-    record_ids: list[str],
+    rows: list[tuple[int, enums.RecordTriageStatus, list[int]]],
+    record_ids: list[int],
     triage_statuses: list[enums.RecordTriageStatus | None],
     default_triage: enums.RecordTriageStatus,
     candidates_for_index: Callable[[int], list[int]],
@@ -60,7 +61,7 @@ def _preview_row(item: MatchedRecord, candidates: list[int]) -> spec.PreviewCros
     )
 
 
-def _statistics(matched: list[MatchedRecord], written: dict[str, list[int]]) -> list[spec.PreviewCrossmatchStat]:
+def _statistics(matched: list[MatchedRecord], written: dict[int, list[int]]) -> list[spec.PreviewCrossmatchStat]:
     grouped: dict[tuple, list[MatchedRecord]] = defaultdict(list)
     for item in matched:
         grouped[distribution_key(item.result)].append(item)
@@ -83,23 +84,17 @@ def _statistics(matched: list[MatchedRecord], written: dict[str, list[int]]) -> 
     ]
 
 
-def _preview_v2_row(item: SelectedRecord) -> spec.PreviewSelectCrossmatchRow:
-    neighbor_by_pgc = {n.pgc: n for n in item.neighbors}
-    candidates: list[spec.PreviewSelectCrossmatchCandidate] = []
-    for pgc in item.candidates:
-        neighbor = neighbor_by_pgc.get(pgc)
-        if neighbor is None:
-            candidates.append(spec.PreviewSelectCrossmatchCandidate(pgc=pgc))
-            continue
-        candidates.append(
-            spec.PreviewSelectCrossmatchCandidate(
-                pgc=pgc,
-                ra=neighbor.ra,
-                dec=neighbor.dec,
-                distance_arcsec=round(neighbor.distance_deg * 3600, 2),
-                design=neighbor.design,
-            )
+def _preview_v2_row(item: crossmatch_selection.PreviewSelectedRow) -> spec.PreviewSelectCrossmatchRow:
+    candidates = [
+        spec.PreviewSelectCrossmatchCandidate(
+            pgc=cand.pgc,
+            ra=cand.ra,
+            dec=cand.dec,
+            distance_arcsec=round(cand.distance_deg * 3600, 2) if cand.distance_deg is not None else None,
+            design=cand.design,
         )
+        for cand in item.candidates
+    ]
     return spec.PreviewSelectCrossmatchRow(
         record_id=item.record_id,
         designation=item.designation,
@@ -109,15 +104,16 @@ def _preview_v2_row(item: SelectedRecord) -> spec.PreviewSelectCrossmatchRow:
     )
 
 
-def _candidate_count_stats(selected: list[SelectedRecord]) -> list[spec.PreviewSelectCrossmatchCandidateCountStat]:
-    total = len(selected)
-    counts = Counter(len(item.candidates) for item in selected)
+def _candidate_count_stats(
+    result: crossmatch_selection.PreviewSelectionResult,
+) -> list[spec.PreviewSelectCrossmatchCandidateCountStat]:
+    total = result.sample_count
     return [
         spec.PreviewSelectCrossmatchCandidateCountStat(
             candidate_count=candidate_count,
             percent=round((100.0 * count / total) if total else 0.0, 1),
         )
-        for candidate_count, count in sorted(counts.items())
+        for candidate_count, count in sorted(result.candidate_counts.items())
     ]
 
 
@@ -228,6 +224,8 @@ class CrossmatchManager:
             decisions, eligible_percent, total_count = self._repo.preview_submit_crossmatch_v2(
                 selection, request.sample_size
             )
+        except formula.ExpressionEvaluationError as exc:
+            raise RuleValidationError(str(exc)) from exc
         except RuntimeError as exc:
             if "not in layer0.tables" not in str(exc):
                 raise
@@ -360,39 +358,28 @@ class CrossmatchManager:
         radius_deg = (
             request.radius_arcsec / 3600.0 if request.use_coordinates else max(request.radius_arcsec, 1.0) / 3600.0
         )
-        inputs = self._repo.fetch_select_crossmatch_inputs(
-            request.table_name,
-            record_ids,
-            pgc_column,
-            radius_deg,
+        channels = crossmatch_selection.build_channels(
             use_coordinates=request.use_coordinates,
-            use_names=request.use_names,
-        )
-        selected = select_inputs(
-            inputs,
-            use_coordinates=request.use_coordinates,
+            radius_deg=radius_deg,
             use_names=request.use_names,
             pgc_column=pgc_column,
-            radius_deg=radius_deg,
-            layer2_pgcs=self._repo.layer2_pgcs,
+        )
+        result = self._repo.preview_select_crossmatch(
+            request.table_name,
+            record_ids,
+            channels,
+            row_limit=_PREVIEW_V2_ROW_LIMIT,
         )
         return spec.PreviewSelectCrossmatchResponse(
             total_count=total,
             eligible_count=eligible,
-            sample_count=len(selected),
-            candidate_count_stats=_candidate_count_stats(selected),
-            rows=[
-                _preview_v2_row(item)
-                for item in (
-                    random.sample(selected, _PREVIEW_V2_ROW_LIMIT)
-                    if len(selected) > _PREVIEW_V2_ROW_LIMIT
-                    else selected
-                )
-            ],
+            sample_count=result.sample_count,
+            candidate_count_stats=_candidate_count_stats(result),
+            rows=[_preview_v2_row(item) for item in result.rows],
         )
 
     def set_crossmatch_results(self, r: spec.SetCrossmatchResultsRequest) -> spec.SetCrossmatchResultsResponse:
-        rows: list[tuple[str, enums.RecordTriageStatus, list[int]]] = []
+        rows: list[tuple[int, enums.RecordTriageStatus, list[int]]] = []
         payload = r.statuses
         if payload.new is not None:
             _append_crossmatch_rows(
@@ -439,7 +426,7 @@ class CrossmatchManager:
         except repository.AssignRecordPgcsPreconditionError as e:
             raise ConflictError(
                 f"{e.count} records cannot be assigned a PGC (missing crossmatch or multiple candidates)",
-                sample_record_ids=e.sample,
+                sample_record_ids=[spec.format_record_id(rid) for rid in e.sample],
                 count=e.count,
             ) from e
         return spec.AssignRecordPgcsResponse()

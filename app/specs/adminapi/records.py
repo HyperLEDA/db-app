@@ -3,6 +3,8 @@ from typing import Any
 
 import pydantic
 
+from app.lib.record_id import RecordId
+
 
 class UploadStatus(enum.Enum):
     UPLOADED = "uploaded"
@@ -20,9 +22,9 @@ class GetRecordsRequest(pydantic.BaseModel):
     page: int = 0
     page_size: int = 25
     pgc: int | None = None
-    record_id: str | None = None
-    after_id: str | None = None
-    before_id: str | None = None
+    record_id: RecordId | None = None
+    after_id: RecordId | None = None
+    before_id: RecordId | None = None
     upload_status: UploadStatus | None = None
     triage_status: CrossmatchTriageStatus | None = None
 
@@ -46,15 +48,6 @@ class GetRecordsRequest(pydantic.BaseModel):
         return self
 
 
-class RecordCrossmatchCandidate(pydantic.BaseModel):
-    pgc: int
-
-
-class RecordCrossmatchInfo(pydantic.BaseModel):
-    triage_status: CrossmatchTriageStatus
-    candidates: list[RecordCrossmatchCandidate]
-
-
 class RecordDesignationCatalog(pydantic.BaseModel):
     name: str
 
@@ -75,15 +68,49 @@ class RecordNatureCatalog(pydantic.BaseModel):
     type_name: str
 
 
+class RecordPhotometryMeasurement(pydantic.BaseModel):
+    wavelength: float
+    mag: float
+    e_mag: float | None
+
+
 class RecordCatalogValues(pydantic.BaseModel):
     designation: RecordDesignationCatalog | None
     icrs: RecordICRSCatalog | None
     redshift: RecordRedshiftCatalog | None
     nature: RecordNatureCatalog | None
+    photometry: list[RecordPhotometryMeasurement] = pydantic.Field(default_factory=list)
+
+
+class RecordCrossmatchCandidateComparison(pydantic.BaseModel):
+    designation: RecordDesignationCatalog | None
+    icrs: RecordICRSCatalog | None
+    redshift: RecordRedshiftCatalog | None
+    nature: RecordNatureCatalog | None
+    separation: float | None
+    photometry: list[RecordPhotometryMeasurement] = pydantic.Field(default_factory=list)
+
+
+class RecordCrossmatchCandidate(pydantic.BaseModel):
+    class Statistics(pydantic.BaseModel):
+        p: float | None = pydantic.Field(
+            description="Chi-squared tail score using the measurement degrees of freedom and any nature penalty"
+        )
+        chi_squared_total: float | None
+        chi_squared: dict[str, float]
+
+    pgc: int
+    comparison: RecordCrossmatchCandidateComparison
+    statistics: Statistics
+
+
+class RecordCrossmatchInfo(pydantic.BaseModel):
+    triage_status: CrossmatchTriageStatus
+    candidates: list[RecordCrossmatchCandidate]
 
 
 class Record(pydantic.BaseModel):
-    id: str
+    id: RecordId
     table_name: str
     original_data: dict[str, Any]
     pgc: int | None

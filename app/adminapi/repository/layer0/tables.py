@@ -17,7 +17,14 @@ from psycopg import sql
 from app.adminapi import model
 from app.adminapi.repository import sql as repo_sql
 from app.adminapi.repository.layer0 import common as layer0_common
-from app.adminapi.repository.layer0.common import INTERNAL_ID_COLUMN_NAME, RAWDATA_SCHEMA, metadata_to_candidates
+from app.adminapi.repository.layer0.common import (
+    INTERNAL_COLUMN_PREFIX,
+    INTERNAL_ID_COLUMN_NAME,
+    RAWDATA_SCHEMA,
+    ROW_HASH_COLUMN_NAME,
+    is_internal_column,
+    metadata_to_candidates,
+)
 from app.catalogs.layer0 import build_raw_table_select
 from app.lib.storage import enums, postgres
 
@@ -71,10 +78,10 @@ def _statistics_from_json(raw: Any) -> model.TableProgress | None:
     )
 
 
-def _row_to_serializable_dict(row: Any, drop: list[str]) -> dict[str, Any]:
+def _row_to_serializable_dict(row: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k, v in row.items():
-        if k in drop:
+        if is_internal_column(str(k)):
             continue
         if v is None or (isinstance(v, float) and np.isnan(v)):
             out[k] = None
@@ -119,7 +126,11 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
 
         for column in data.table_info.columns.values():
             constraint = ""
-            if column.name in data.table_info.primary_keys:
+            if column.name == INTERNAL_ID_COLUMN_NAME and column.name in data.table_info.primary_keys:
+                constraint = "DEFAULT nextval('layer0.record_id_seq') PRIMARY KEY"
+            elif column.name == ROW_HASH_COLUMN_NAME:
+                constraint = "NOT NULL UNIQUE"
+            elif column.name in data.table_info.primary_keys:
                 constraint = "PRIMARY KEY"
 
             fields.append((column.name, column.data_type, constraint))
@@ -151,6 +162,8 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                     )
 
                 for column in data.table_info.columns.values():
+                    if is_internal_column(column.name):
+                        continue
                     self._set_column_metadata(data.table_info.name, column)
 
         return model.Layer0CreationResponse(table_id, True)
@@ -167,7 +180,7 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
             sql.Identifier(data.table_name),
         )
 
-        with self.rawdata_table(data.table_name):
+        with self.rawdata_table(data.table_name) as table_id:
             with self._storage.get_connection().cursor() as cur:
                 cur.execute(
                     sql.SQL("CREATE TEMP TABLE raw_staging (LIKE {} INCLUDING DEFAULTS) ON COMMIT DROP").format(
@@ -180,6 +193,12 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                     "WHERE a.attrelid = 'raw_staging'::regclass AND a.attnum > 0 AND NOT a.attisdropped"
                 )
                 column_types = {row["attname"]: (row["atttypid"], row["typname"]) for row in type_rows}
+                if INTERNAL_ID_COLUMN_NAME in column_types and INTERNAL_ID_COLUMN_NAME not in fields:
+                    cur.execute(
+                        sql.SQL("ALTER TABLE raw_staging DROP COLUMN {}").format(
+                            sql.Identifier(INTERNAL_ID_COLUMN_NAME)
+                        )
+                    )
 
                 for field in fields:
                     if field not in column_types:
@@ -194,18 +213,38 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                     copy.set_types([column_types[field][0] for field in fields])
                     for row in zip(*columns, strict=True):
                         copy.write_row(row)
-                cur.execute(
-                    sql.SQL("INSERT INTO {} ({}) SELECT {} FROM raw_staging ON CONFLICT DO NOTHING").format(
-                        table_ident,
-                        field_identifiers,
-                        field_identifiers,
+                if INTERNAL_ID_COLUMN_NAME in column_types and ROW_HASH_COLUMN_NAME in fields:
+                    id_ident = sql.Identifier(INTERNAL_ID_COLUMN_NAME)
+                    hash_ident = sql.Identifier(ROW_HASH_COLUMN_NAME)
+                    cur.execute(
+                        sql.SQL(
+                            "WITH inserted AS ("
+                            "INSERT INTO {table} ({fields}) SELECT {fields} FROM raw_staging "
+                            "ON CONFLICT ({row_hash}) DO NOTHING RETURNING {id_col}"
+                            ") "
+                            "INSERT INTO layer0.records (id, table_id) "
+                            "SELECT {id_col}, %s FROM inserted ORDER BY {id_col}"
+                        ).format(
+                            table=table_ident,
+                            fields=field_identifiers,
+                            row_hash=hash_ident,
+                            id_col=id_ident,
+                        ),
+                        (table_id,),
                     )
-                )
+                else:
+                    cur.execute(
+                        sql.SQL("INSERT INTO {} ({}) SELECT {} FROM raw_staging ON CONFLICT DO NOTHING").format(
+                            table_ident,
+                            field_identifiers,
+                            field_identifiers,
+                        )
+                    )
 
     def fetch_table(
         self,
         table_name: str,
-        offset: str | None = None,
+        offset: int | None = None,
         columns: list[str] | None = None,
         order_column: str | None = None,
         order_direction: str = "asc",
@@ -236,6 +275,8 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
             return tbl
 
         for col in meta.table_info.columns.values():
+            if is_internal_column(col.name):
+                continue
             values = df[col.name]
 
             if col.unit is not None:
@@ -256,7 +297,7 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
     def fetch_raw_data(
         self,
         table_name: str,
-        offset: str | None = None,
+        offset: int | None = None,
         columns: list[str] | None = None,
         order_column: str | None = None,
         order_direction: str = "asc",
@@ -295,9 +336,9 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         has_pgc: bool | None = None,
         pgc_value: int | None = None,
         triage_status: str | None = None,
-        record_id: str | None = None,
-        after_id: str | None = None,
-        before_id: str | None = None,
+        record_id: int | None = None,
+        after_id: int | None = None,
+        before_id: int | None = None,
     ) -> list[model.TableRecord]:
         record_filters: list[str] = []
         params: list[Any] = []
@@ -342,11 +383,11 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
             )
 
         rows = self._storage.query(query, params=params)
-        table_candidates = self._fetch_table_candidates([str(row["id"]) for row in rows])
+        table_candidates = self._fetch_table_candidates([int(row["id"]) for row in rows])
         original_by_id = self._fetch_original_data(rows)
         result: list[model.TableRecord] = []
         for row in rows:
-            record_id = str(row["id"])
+            rec_id = int(row["id"])
             pgc_val = row.get("pgc")
             if pgc_val is not None and (pandas.isna(pgc_val) or (isinstance(pgc_val, float) and np.isnan(pgc_val))):
                 pgc_val = None
@@ -355,15 +396,15 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
             candidates = list(
                 dict.fromkeys(
                     [
-                        *table_candidates.get(record_id, []),
+                        *table_candidates.get(rec_id, []),
                         *metadata_to_candidates(row.get("crossmatch_metadata")),
                     ]
                 )
             )
             result.append(
                 model.TableRecord(
-                    id=record_id,
-                    original_data=original_by_id.get(record_id, {}),
+                    id=rec_id,
+                    original_data=original_by_id.get(rec_id, {}),
                     pgc=int(pgc_val) if pgc_val is not None else None,
                     triage_status=triage_val,
                     crossmatch_candidates=candidates,
@@ -474,33 +515,33 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         query_params.extend([limit, row_offset])
         return sql.Composed(parts), query_params
 
-    def _fetch_table_candidates(self, record_ids: Sequence[str]) -> dict[str, list[int]]:
+    def _fetch_table_candidates(self, record_ids: Sequence[int]) -> dict[int, list[int]]:
         if not record_ids:
             return {}
         candidate_rows = self._storage.query(
             """
             SELECT record_id, pgc
             FROM layer0.crossmatch_candidates
-            WHERE record_id = ANY(%s)
-            ORDER BY record_id, pgc NULLS LAST
+            WHERE record_id = ANY(%s) AND pgc IS NOT NULL
+            ORDER BY record_id, pgc
             """,
             params=[list(record_ids)],
         )
-        candidates: dict[str, list[int]] = {}
+        candidates: dict[int, list[int]] = {}
         for row in candidate_rows:
-            record_id = str(row["record_id"])
+            record_id = int(row["record_id"])
             candidates.setdefault(record_id, [])
             pgc = row.get("pgc")
             if pgc is not None:
                 candidates[record_id].append(int(pgc))
         return candidates
 
-    def _fetch_original_data(self, rows: Sequence[Any]) -> dict[str, dict[str, Any]]:
-        ids_by_table: dict[str, list[str]] = {}
+    def _fetch_original_data(self, rows: Sequence[Any]) -> dict[int, dict[str, Any]]:
+        ids_by_table: dict[str, list[int]] = {}
         for row in rows:
-            ids_by_table.setdefault(str(row["table_name"]), []).append(str(row["id"]))
+            ids_by_table.setdefault(str(row["table_name"]), []).append(int(row["id"]))
 
-        original_by_id: dict[str, dict[str, Any]] = {}
+        original_by_id: dict[int, dict[str, Any]] = {}
         id_col = INTERNAL_ID_COLUMN_NAME
         for raw_table_name, record_ids in ids_by_table.items():
             query = sql.SQL("SELECT * FROM {}.{} WHERE {} = ANY(%s)").format(
@@ -514,7 +555,7 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                 log.error("Failed to load original data", table_name=raw_table_name, exc_info=exc)
                 continue
             for raw in raw_rows:
-                original_by_id[str(raw[id_col])] = _row_to_serializable_dict(raw, drop=[id_col])
+                original_by_id[int(raw[id_col])] = _row_to_serializable_dict(raw)
         return original_by_id
 
     def count_rawdata(self, table_name: str, row_filter: sql.Composable | None = None) -> tuple[int, int]:
@@ -671,7 +712,7 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
                 FROM meta.column_info c
                 WHERE c.schema_name = %s
                   AND c.table_name = t.table_name
-                  AND c.column_name != %s
+                  AND NOT starts_with(c.column_name, %s)
             ) AS num_fields
         FROM layer0.tables t
         JOIN common.bib b ON b.id = t.bib
@@ -684,7 +725,7 @@ class Layer0TableRepository(postgres.TransactionalPGRepository):
         """
         params = [
             RAWDATA_SCHEMA,
-            INTERNAL_ID_COLUMN_NAME,
+            INTERNAL_COLUMN_PREFIX,
             RAWDATA_SCHEMA,
             pattern,
             pattern,

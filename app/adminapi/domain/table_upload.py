@@ -13,13 +13,12 @@ from astroquery import nasa_ads as ads
 
 from app.adminapi import clients, model, repository
 from app.lib import astronomy, concurrency
+from app.lib.crossmatch import matching, statistics
 from app.lib.storage import enums, mapping, postgres
 from app.lib.web.errors import NotFoundError, RuleValidationError
 from app.specs import adminapi as spec
 
 BIBCODE_REGEX = "^([0-9]{4}[A-Za-z0-9&.]{5}[A-Za-z0-9.]{9}[A-Z.])$"
-
-FORBIDDEN_COLUMN_NAMES = {repository.INTERNAL_ID_COLUMN_NAME}
 
 logger = structlog.stdlib.get_logger()
 
@@ -122,7 +121,7 @@ class TableUploadManager:
         source_id = ensure_source_id(self._repo, self.clients.ads, r.bibcode)
 
         for col in r.columns:
-            if col.name in FORBIDDEN_COLUMN_NAMES:
+            if repository.is_internal_column(col.name):
                 raise RuleValidationError(f"{col} is a reserved column name")
 
         table_info = domain_descriptions_to_data(r.table_name, r.columns, r.description)
@@ -157,7 +156,7 @@ class TableUploadManager:
                 self._repo.update_table_status(r.table_name, r.status)
 
             for column_name, column_spec in r.columns.items():
-                if column_name not in columns_by_name:
+                if repository.is_internal_column(column_name) or column_name not in columns_by_name:
                     raise NotFoundError("column", column_name)
 
                 column_metadata = columns_by_name[column_name]
@@ -177,8 +176,14 @@ class TableUploadManager:
 
     def add_data(self, r: spec.AddDataRequest) -> spec.AddDataResponse:
         data_df = pandas.DataFrame.from_records(r.data)
-        data_df[repository.INTERNAL_ID_COLUMN_NAME] = _compute_internal_ids(r.table_name, data_df)
-        data_df = data_df.drop_duplicates(subset=repository.INTERNAL_ID_COLUMN_NAME, keep="last")
+        for col_name in data_df.columns:
+            if repository.is_internal_column(str(col_name)):
+                raise RuleValidationError(f"{col_name} is a reserved column name")
+        data_df[repository.ROW_HASH_COLUMN_NAME] = pandas.Series(
+            _compute_row_hashes(r.table_name, data_df),
+            dtype=object,
+        )
+        data_df = data_df.drop_duplicates(subset=repository.ROW_HASH_COLUMN_NAME, keep="last")
 
         with self._repo.with_tx():
             self._repo.insert_raw_data(
@@ -186,10 +191,6 @@ class TableUploadManager:
                     table_name=r.table_name,
                     data=data_df,
                 ),
-            )
-            self._repo.register_records(
-                r.table_name,
-                record_ids=data_df[repository.INTERNAL_ID_COLUMN_NAME].tolist(),
             )
 
         return spec.AddDataResponse()
@@ -299,6 +300,7 @@ class TableUploadManager:
         nature_object_types = {row["type_name"]: row["description"] for row in nature_object_types_rows}
 
         record_ids = [rec.id for rec in raw_records]
+        candidate_pgcs = sorted({pgc for rec in raw_records for pgc in rec.crossmatch_candidates})
 
         catalog_errgr = concurrency.ErrorGroup()
         designation_task = catalog_errgr.run(
@@ -317,57 +319,78 @@ class TableUploadManager:
             self._repo.get_nature_records,
             record_ids,
         )
+        comparison_task = catalog_errgr.run(
+            self._repo.get_layer2_objects,
+            candidate_pgcs,
+        )
+        photometry_task = catalog_errgr.run(self._repo.get_photometry, record_ids, candidates=False)
+        candidate_photometry_task = catalog_errgr.run(self._repo.get_photometry, candidate_pgcs, candidates=True)
         catalog_errgr.wait()
         designation_records = designation_task.result()
         icrs_records = icrs_task.result()
         redshift_records = redshift_task.result()
         nature_records = nature_task.result()
+        comparison_objects = comparison_task.result()
+        photometry = photometry_task.result()
+        candidate_photometry = candidate_photometry_task.result()
 
-        records_list = [
-            spec.Record(
-                id=rec.id,
-                table_name=rec.table_name,
-                original_data=rec.original_data,
-                pgc=rec.pgc,
-                crossmatch=spec.RecordCrossmatchInfo(
-                    triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
-                    candidates=[spec.RecordCrossmatchCandidate(pgc=p) for p in rec.crossmatch_candidates],
-                ),
-                catalogs=spec.RecordCatalogValues(
-                    designation=spec.RecordDesignationCatalog(name=dr.design) if dr else None,
-                    icrs=spec.RecordICRSCatalog(
-                        ra=ir.ra,
-                        ra_error=ir.e_ra,
-                        dec=ir.dec,
-                        dec_error=ir.e_dec,
-                    )
-                    if ir
-                    else None,
-                    redshift=spec.RecordRedshiftCatalog(
-                        z=astronomy.heliocentric_cz_to_z(rr.cz * u.Unit("km/s")),
-                        z_error=astronomy.heliocentric_cz_to_z(rr.e_cz * u.Unit("km/s")),
-                    )
-                    if rr
-                    else None,
-                    nature=spec.RecordNatureCatalog(type_name=nr.type_name) if nr else None,
-                ),
+        records_list: list[spec.Record] = []
+        for rec, dr, ir, rr, nr in zip(
+            raw_records,
+            designation_records,
+            icrs_records,
+            redshift_records,
+            nature_records,
+            strict=True,
+        ):
+            redshift = (
+                spec.RecordRedshiftCatalog(
+                    z=astronomy.heliocentric_cz_to_z(rr.cz * u.Unit("km/s")),
+                    z_error=astronomy.heliocentric_cz_to_z(rr.e_cz * u.Unit("km/s")),
+                )
+                if rr
+                else None
             )
-            for rec, dr, ir, rr, nr in zip(
-                raw_records,
-                designation_records,
-                icrs_records,
-                redshift_records,
-                nature_records,
-                strict=True,
+            records_list.append(
+                spec.Record(
+                    id=rec.id,
+                    table_name=rec.table_name,
+                    original_data=rec.original_data,
+                    pgc=rec.pgc,
+                    crossmatch=spec.RecordCrossmatchInfo(
+                        triage_status=spec.CrossmatchTriageStatus(rec.triage_status),
+                        candidates=_crossmatch_candidates(
+                            rec.crossmatch_candidates,
+                            comparison_objects,
+                            ir,
+                            redshift,
+                            nr.type_name if nr else None,
+                            candidate_photometry,
+                        ),
+                    ),
+                    catalogs=spec.RecordCatalogValues(
+                        designation=spec.RecordDesignationCatalog(name=dr.design) if dr else None,
+                        icrs=spec.RecordICRSCatalog(
+                            ra=ir.ra,
+                            ra_error=ir.e_ra,
+                            dec=ir.dec,
+                            dec_error=ir.e_dec,
+                        )
+                        if ir
+                        else None,
+                        redshift=redshift,
+                        nature=spec.RecordNatureCatalog(type_name=nr.type_name) if nr else None,
+                        photometry=photometry.get(rec.id, []),
+                    ),
+                )
             )
-        ]
 
         description_data: dict[str, str] = {}
         unit_data: dict[str, str] = {}
         ucd_data: dict[str, str] = {}
         schema_columns = schema_info.columns.values() if schema_info is not None else ()
         for col in schema_columns:
-            if col.name in FORBIDDEN_COLUMN_NAMES:
+            if repository.is_internal_column(col.name):
                 continue
             if col.description is not None:
                 description_data[col.name] = col.description
@@ -393,6 +416,94 @@ class TableUploadManager:
         return spec.GetRecordsResponse(records=records_list, schema=record_schema)
 
 
+def _crossmatch_candidates(
+    pgcs: list[int],
+    objects: dict[int, model.Layer2Object],
+    record_icrs: model.ICRSRecord | None,
+    record_redshift: spec.RecordRedshiftCatalog | None,
+    record_nature: str | None,
+    photometry: dict[int, list[spec.RecordPhotometryMeasurement]],
+) -> list[spec.RecordCrossmatchCandidate]:
+    candidates: list[spec.RecordCrossmatchCandidate] = []
+    for pgc in pgcs:
+        comparison = _candidate_comparison(objects.get(pgc), record_icrs)
+        comparison.photometry = photometry.get(pgc, [])
+        candidates.append(
+            spec.RecordCrossmatchCandidate(
+                pgc=pgc,
+                comparison=comparison,
+                statistics=_candidate_statistics(record_icrs, record_redshift, record_nature, comparison),
+            )
+        )
+    return candidates
+
+
+def _candidate_statistics(
+    record_icrs: model.ICRSRecord | None,
+    record_redshift: spec.RecordRedshiftCatalog | None,
+    record_nature: str | None,
+    comparison: spec.RecordCrossmatchCandidateComparison,
+) -> spec.RecordCrossmatchCandidate.Statistics:
+    stats = statistics.candidate_statistics(
+        record_ra=None if record_icrs is None else record_icrs.ra,
+        record_e_ra=None if record_icrs is None else record_icrs.e_ra,
+        record_dec=None if record_icrs is None else record_icrs.dec,
+        record_e_dec=None if record_icrs is None else record_icrs.e_dec,
+        candidate_ra=None if comparison.icrs is None else comparison.icrs.ra,
+        candidate_e_ra=None if comparison.icrs is None else comparison.icrs.ra_error,
+        candidate_dec=None if comparison.icrs is None else comparison.icrs.dec,
+        candidate_e_dec=None if comparison.icrs is None else comparison.icrs.dec_error,
+        record_z=None if record_redshift is None else record_redshift.z,
+        record_z_error=None if record_redshift is None else record_redshift.z_error,
+        candidate_z=None if comparison.redshift is None else comparison.redshift.z,
+        candidate_z_error=None if comparison.redshift is None else comparison.redshift.z_error,
+        record_type=record_nature,
+        candidate_type=None if comparison.nature is None else comparison.nature.type_name,
+    )
+    return spec.RecordCrossmatchCandidate.Statistics(
+        p=stats.p,
+        chi_squared_total=stats.chi_squared_total,
+        chi_squared=stats.chi_squared,
+    )
+
+
+def _candidate_comparison(
+    obj: model.Layer2Object | None,
+    record_icrs: model.ICRSRecord | None,
+) -> spec.RecordCrossmatchCandidateComparison:
+    if obj is None:
+        return spec.RecordCrossmatchCandidateComparison(
+            designation=None,
+            icrs=None,
+            redshift=None,
+            nature=None,
+            separation=None,
+        )
+
+    icrs = None
+    if obj.ra is not None and obj.e_ra is not None and obj.dec is not None and obj.e_dec is not None:
+        icrs = spec.RecordICRSCatalog(ra=obj.ra, ra_error=obj.e_ra, dec=obj.dec, dec_error=obj.e_dec)
+
+    redshift = None
+    if obj.cz is not None and obj.e_cz is not None:
+        redshift = spec.RecordRedshiftCatalog(
+            z=astronomy.heliocentric_cz_to_z(obj.cz * u.Unit("km/s")),
+            z_error=astronomy.heliocentric_cz_to_z(obj.e_cz * u.Unit("km/s")),
+        )
+
+    separation = None
+    if record_icrs is not None and icrs is not None:
+        separation = matching.angular_distance_deg(record_icrs.ra, record_icrs.dec, icrs.ra, icrs.dec) * 3600.0
+
+    return spec.RecordCrossmatchCandidateComparison(
+        designation=spec.RecordDesignationCatalog(name=obj.name) if obj.name else None,
+        icrs=icrs,
+        redshift=redshift,
+        nature=spec.RecordNatureCatalog(type_name=obj.type_name) if obj.type_name else None,
+        separation=separation,
+    )
+
+
 def _load_raw_schema(repo: repository.Repository, table_name: str) -> postgres.TableInfo:
     try:
         return repo.get_table_metadata(repository.RAWDATA_SCHEMA, table_name)
@@ -409,7 +520,7 @@ def _column_info_to_presentation(columns: Iterable[postgres.ColumnInfo]) -> list
     res = []
 
     for col in columns:
-        if col.name in FORBIDDEN_COLUMN_NAMES:
+        if repository.is_internal_column(col.name):
             continue
 
         res.append(
@@ -425,7 +536,7 @@ def _column_info_to_presentation(columns: Iterable[postgres.ColumnInfo]) -> list
     return res
 
 
-def _compute_internal_ids(table_name: str, data_df: pandas.DataFrame) -> list[str]:
+def _compute_row_hashes(table_name: str, data_df: pandas.DataFrame) -> list[uuid.UUID]:
     columns = sorted(data_df.columns.tolist())
     numeric = [c for c in columns if isinstance(data_df[c].dtype, np.dtype) and data_df[c].dtype.kind in "iufb"]
     other = [c for c in columns if c not in set(numeric)]
@@ -447,12 +558,12 @@ def _compute_internal_ids(table_name: str, data_df: pandas.DataFrame) -> list[st
     numeric_layout = ",".join(f"{c}:{data_df[c].dtype.str}" for c in numeric)
     prefix = f"{table_name}\x1e{numeric_layout}\x1e{'\x1f'.join(other)}\x1e".encode()
 
-    ids: list[str] = []
+    hashes: list[uuid.UUID] = []
     for i in range(num_rows):
         row = numeric_flat[i * numeric_width : (i + 1) * numeric_width] + b"\x1e" + other_rows[i]
         digest = hashlib.blake2b(prefix + row, digest_size=16).digest()
-        ids.append(str(uuid.UUID(bytes=digest)))
-    return ids
+        hashes.append(uuid.UUID(bytes=digest))
+    return hashes
 
 
 def ensure_source_id(repo: repository.Repository, ads_client: ads.ADSClass, code: str) -> int:
@@ -499,12 +610,20 @@ def domain_descriptions_to_data(
     result: dict[str, postgres.ColumnInfo] = {
         repository.INTERNAL_ID_COLUMN_NAME: postgres.ColumnInfo(
             name=repository.INTERNAL_ID_COLUMN_NAME,
-            data_type=mapping.TYPE_TEXT,
+            data_type=mapping.TYPE_BIGINT,
             description=None,
             unit=None,
             ucd=None,
             not_null=True,
-        )
+        ),
+        repository.ROW_HASH_COLUMN_NAME: postgres.ColumnInfo(
+            name=repository.ROW_HASH_COLUMN_NAME,
+            data_type=mapping.TYPE_UUID,
+            description=None,
+            unit=None,
+            ucd=None,
+            not_null=True,
+        ),
     }
 
     for col in columns:

@@ -1,5 +1,4 @@
 import datetime
-import uuid
 
 import pytest
 import structlog
@@ -34,7 +33,7 @@ def _create_table(repo: repository.Repository, table_name: str) -> None:
     )
 
 
-def _register(repo: repository.Repository, table_name: str, record_ids: list[str]) -> None:
+def _register(repo: repository.Repository, table_name: str, record_ids: list[int]) -> None:
     _create_table(repo, table_name)
     with repo.with_tx():
         repo.register_records(table_name, record_ids)
@@ -42,12 +41,12 @@ def _register(repo: repository.Repository, table_name: str, record_ids: list[str
 
 def _set_crossmatch(
     repo: repository.Repository,
-    rows: list[tuple[str, enums.RecordTriageStatus, list[int]]],
+    rows: list[tuple[int, enums.RecordTriageStatus, list[int]]],
 ) -> None:
     repo.set_crossmatch_results(rows)
 
 
-def _pgc_for(pg_storage: PostgresTestStorage, record_id: str) -> int | None:
+def _pgc_for(pg_storage: PostgresTestStorage, record_id: int) -> int | None:
     row = pg_storage.storage.query_one(
         "SELECT pgc FROM layer0.records WHERE id = %s",
         params=[record_id],
@@ -61,8 +60,8 @@ def test_submit_new_and_existing_records(
     pg_storage: PostgresTestStorage,
 ) -> None:
     table_name = "submit_happy"
-    new_id = str(uuid.uuid4())
-    existing_id = str(uuid.uuid4())
+    new_id = 1
+    existing_id = 2
     existing_pgc = 4242
     _register(repo, table_name, [new_id, existing_id])
     repo.register_pgcs([existing_pgc])
@@ -81,7 +80,7 @@ def test_submit_new_and_existing_records(
         params=[old_dt, table_name],
     )
 
-    manager.assign_record_pgcs(adminapi.AssignRecordPgcsRequest(record_ids=[new_id, existing_id]))
+    manager.assign_record_pgcs(adminapi.AssignRecordPgcsRequest(record_ids=["rec_1", "rec_2"]))
 
     new_pgc = _pgc_for(pg_storage, new_id)
     assert new_pgc is not None
@@ -102,8 +101,8 @@ def test_accept_pending_single_candidate_records(
     pg_storage: PostgresTestStorage,
 ) -> None:
     table_name = "submit_pending"
-    pending_new_id = str(uuid.uuid4())
-    pending_existing_id = str(uuid.uuid4())
+    pending_new_id = 10
+    pending_existing_id = 11
     existing_pgc = 4242
     _register(repo, table_name, [pending_new_id, pending_existing_id])
     repo.register_pgcs([existing_pgc])
@@ -130,13 +129,14 @@ def test_reject_missing_crossmatch_row(
     pg_storage: PostgresTestStorage,
 ) -> None:
     table_name = "submit_missing"
-    missing_id = str(uuid.uuid4())
+    missing_id = 20
     _register(repo, table_name, [missing_id])
 
     with pytest.raises(errors.ConflictError) as exc_info:
         manager.assign_record_pgcs(adminapi.AssignRecordPgcsRequest(record_ids=[missing_id]))
 
     assert exc_info.value.count == 1
+    assert exc_info.value.sample_record_ids == [f"rec_{missing_id}"]
     assert _pgc_for(pg_storage, missing_id) is None
 
 
@@ -146,7 +146,7 @@ def test_reject_collided_metadata(
     pg_storage: PostgresTestStorage,
 ) -> None:
     table_name = "submit_collided"
-    collided_id = str(uuid.uuid4())
+    collided_id = 30
     _register(repo, table_name, [collided_id])
     repo.register_pgcs([10, 11])
     _set_crossmatch(
@@ -166,9 +166,9 @@ def test_idempotent_retry(
     pg_storage: PostgresTestStorage,
 ) -> None:
     table_name = "submit_retry"
-    record_id = str(uuid.uuid4())
-    null_a = str(uuid.uuid4())
-    null_b = str(uuid.uuid4())
+    record_id = 40
+    null_a = 41
+    null_b = 42
     _register(repo, table_name, [record_id, null_a, null_b])
     _set_crossmatch(repo, [(record_id, enums.RecordTriageStatus.RESOLVED, [])])
 
@@ -188,8 +188,8 @@ def test_idempotent_retry(
     manager.assign_record_pgcs(
         adminapi.AssignRecordPgcsRequest(
             assignments=[
-                adminapi.RecordPgcAssignment(record_id=record_id, pgc=2),
-                adminapi.RecordPgcAssignment(record_id=null_a, pgc=None),
+                adminapi.RecordPgcAssignment(record_id="rec_40", pgc=2),
+                adminapi.RecordPgcAssignment(record_id="rec_41", pgc=None),
                 adminapi.RecordPgcAssignment(record_id=null_b),
             ]
         )

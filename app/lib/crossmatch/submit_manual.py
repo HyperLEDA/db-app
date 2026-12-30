@@ -5,13 +5,11 @@ from typing import Any, Literal
 from psycopg import sql
 
 from app.lib.crossmatch.submit import (
-    PREWARM_THRESHOLD,
     SUBMIT_PLAN_BATCH,
     AssignRecordPgcsPreconditionError,
-    _prewarm,
     drop_submit_plan,
 )
-from app.lib.storage import postgres, sql_row_filter
+from app.lib.storage import postgres, rawdata, sql_row_filter
 
 Outcome = Literal["new", "existing"]
 
@@ -24,7 +22,7 @@ class SubmitManualSelection:
 
 @dataclass(frozen=True)
 class SubmitManualDecision:
-    record_id: str
+    record_id: int
     outcome: Outcome
     pgc: int | None
 
@@ -44,21 +42,20 @@ def eligible_records_query(table_id: int, selection: SubmitManualSelection) -> s
     ]
     if selection.row_filter is not None:
         raw_join = sql.SQL("JOIN {raw} raw ON raw.{id_col} = r.id").format(
-            raw=sql.SQL("{}.{}").format(sql.Identifier("rawdata"), sql.Identifier(selection.table_name)),
-            id_col=sql.Identifier("hyperleda_internal_id"),
+            raw=sql.SQL("{}.{}").format(sql.Identifier(rawdata.RAWDATA_SCHEMA), sql.Identifier(selection.table_name)),
+            id_col=sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
         )
         predicates.append(selection.row_filter)
     return sql.SQL(
         """
         SELECT
-            r.id::text AS record_id,
-            r.ctid AS rid,
+            r.id AS record_id,
             (array_agg(ch.pgc))[1] AS pgc
         FROM layer0.records r
         {raw_join}
         JOIN layer0.crossmatch_choices ch ON ch.record_id = r.id
         WHERE {predicates}
-        GROUP BY r.id, r.ctid
+        GROUP BY r.id
         HAVING COUNT(*) = 1
         """
     ).format(raw_join=raw_join, predicates=sql.SQL(" AND ").join(predicates))
@@ -67,7 +64,7 @@ def eligible_records_query(table_id: int, selection: SubmitManualSelection) -> s
 def sample_eligible_records(
     storage: postgres.PgStorage, table_id: int, selection: SubmitManualSelection, limit: int
 ) -> list[SubmitManualDecision]:
-    query = sql.SQL("{base} ORDER BY rid LIMIT %s").format(base=eligible_records_query(table_id, selection))
+    query = sql.SQL("{base} ORDER BY record_id LIMIT %s").format(base=eligible_records_query(table_id, selection))
     rows = storage.query(query, params=[limit], read_only=True)
     return [_decision(row) for row in rows]
 
@@ -109,8 +106,7 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
         """
         CREATE TEMP TABLE submit_plan (
             n bigint PRIMARY KEY,
-            rid tid NOT NULL,
-            record_id text NOT NULL,
+            record_id bigint NOT NULL,
             pgc int NULL
         )
         """
@@ -119,9 +115,10 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
     storage.exec(
         sql.SQL(
             """
-            INSERT INTO submit_plan (n, rid, record_id, pgc)
-            SELECT row_number() OVER (ORDER BY e.rid), e.rid, e.record_id, e.pgc
+            INSERT INTO submit_plan (n, record_id, pgc)
+            SELECT row_number() OVER (ORDER BY e.record_id), e.record_id, e.pgc
             FROM ({base}) e
+            ORDER BY e.record_id
             """
         ).format(base=eligible_records_query(table_id, selection))
     )
@@ -131,23 +128,19 @@ def create_submit_plan(storage: postgres.PgStorage, table_id: int, selection: Su
         WHERE p.pgc IS NOT NULL AND NOT EXISTS (SELECT 1 FROM common.pgc g WHERE g.id = p.pgc)
         """
     )
-    missing = storage.query(sql.SQL("SELECT p.record_id::text AS record_id {frm} LIMIT 101").format(frm=missing_from))
+    missing = storage.query(sql.SQL("SELECT p.record_id AS record_id {frm} LIMIT 101").format(frm=missing_from))
     if missing:
         count_row = storage.query_one(sql.SQL("SELECT COUNT(*)::int AS cnt {frm}").format(frm=missing_from))
         raise AssignRecordPgcsPreconditionError(
-            sample=[row["record_id"] for row in missing[:100]],
+            sample=[int(row["record_id"]) for row in missing[:100]],
             count=int(count_row["cnt"]),
         )
     storage.exec("ANALYZE submit_plan")
-    total = int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
-    if total >= PREWARM_THRESHOLD:
-        _prewarm(storage)
-    return total
+    return int(storage.query_one("SELECT COUNT(*)::int AS cnt FROM submit_plan")["cnt"])
 
 
 def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, stop: int) -> tuple[int, int]:
     storage.exec("SET LOCAL synchronous_commit = off")
-    storage.exec("SET LOCAL session_replication_role = replica")
     row = storage.query_one(SUBMIT_PLAN_BATCH, params=[start, stop])
     new, existing = int(row["new"]), int(row["existing"])
     if new + existing:
@@ -158,15 +151,15 @@ def submit_plan_batch(storage: postgres.PgStorage, table_id: int, start: int, st
 def _decision(row: dict[str, Any]) -> SubmitManualDecision:
     pgc = None if row["pgc"] is None else int(row["pgc"])
     outcome: Outcome = "new" if pgc is None else "existing"
-    return SubmitManualDecision(record_id=str(row["record_id"]), outcome=outcome, pgc=pgc)
+    return SubmitManualDecision(record_id=int(row["record_id"]), outcome=outcome, pgc=pgc)
 
 
-def _load_designations(storage: postgres.PgStorage, record_ids: Sequence[str]) -> dict[str, str]:
+def _load_designations(storage: postgres.PgStorage, record_ids: Sequence[int]) -> dict[int, str]:
     if not record_ids:
         return {}
     rows = storage.query(
         """
-        SELECT r.id::text AS record_id, d.design AS designation
+        SELECT r.id AS record_id, d.design AS designation
         FROM layer0.records r
         LEFT JOIN LATERAL (
             SELECT design FROM designation.data WHERE record_id = r.id LIMIT 1
@@ -176,7 +169,7 @@ def _load_designations(storage: postgres.PgStorage, record_ids: Sequence[str]) -
         params=[list(record_ids)],
         read_only=True,
     )
-    return {str(row["record_id"]): str(row["designation"]) for row in rows if row["designation"] is not None}
+    return {int(row["record_id"]): str(row["designation"]) for row in rows if row["designation"] is not None}
 
 
 __all__ = [

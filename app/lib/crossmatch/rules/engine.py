@@ -45,8 +45,8 @@ def evaluate_rules(
 def surviving_by_record(
     batch: base.PairBatch,
     combined_mask: npt.NDArray[np.bool_],
-) -> dict[str, list[int]]:
-    survivors: dict[str, list[int]] = defaultdict(list)
+) -> dict[int, list[int]]:
+    survivors: dict[int, list[int]] = defaultdict(list)
     for record_id, pgc, keep in zip(
         batch.record_ids.tolist(), batch.candidate_pgcs.tolist(), combined_mask.tolist(), strict=True
     ):
@@ -57,7 +57,7 @@ def surviving_by_record(
     return survivors
 
 
-def build_pair_index(batch: base.PairBatch) -> dict[tuple[str, int], int]:
+def build_pair_index(batch: base.PairBatch) -> dict[tuple[int, int], int]:
     return {
         (record_id, pgc): idx
         for idx, (record_id, pgc) in enumerate(
@@ -68,9 +68,9 @@ def build_pair_index(batch: base.PairBatch) -> dict[tuple[str, int], int]:
 
 def rule_pass_for_survivor(
     surviving_pgc: int | None,
-    record_id: str,
+    record_id: int,
     per_rule: Mapping[str, npt.NDArray[np.bool_]],
-    pair_index: Mapping[tuple[str, int], int],
+    pair_index: Mapping[tuple[int, int], int],
 ) -> dict[str, bool]:
     if not per_rule:
         return {}

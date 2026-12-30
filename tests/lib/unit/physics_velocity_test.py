@@ -41,7 +41,7 @@ _HL_CMB = phys.VelocityFrame(
 # LEDA object pages (galactic l2/b2, heliocentric v, vlg, v3k), e.g.
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891
 @pytest.mark.parametrize(
-    ("name", "glon", "glat", "v", "vlg"),
+    ("_name", "glon", "glat", "v", "vlg"),
     [
         ("NGC 891", 140.38427, -17.41523, 528.0, 738.0),
         ("NGC 5457", 102.03729, 59.77122, 237.0, 375.0),
@@ -52,7 +52,7 @@ _HL_CMB = phys.VelocityFrame(
     ],
 )
 def test_velocity_wrt_frame_matches_leda_vlg(
-    name: str,
+    _name: str,
     glon: float,
     glat: float,
     v: float,
@@ -65,11 +65,11 @@ def test_velocity_wrt_frame_matches_leda_vlg(
         _HL_LG,
     )
     assert got.unit.is_equivalent(u.Unit("km/s"))
-    assert _kms(got) == pytest.approx(vlg, abs=1.0), name
+    assert _kms(got) == pytest.approx(vlg, abs=1.0)
 
 
 @pytest.mark.parametrize(
-    ("name", "glon", "glat", "v", "v3k"),
+    ("_name", "glon", "glat", "v", "v3k"),
     [
         ("NGC 891", 140.38427, -17.41523, 528.0, 315.0),
         ("NGC 5457", 102.03729, 59.77122, 237.0, 358.0),
@@ -80,7 +80,7 @@ def test_velocity_wrt_frame_matches_leda_vlg(
     ],
 )
 def test_velocity_wrt_frame_matches_leda_v3k(
-    name: str,
+    _name: str,
     glon: float,
     glat: float,
     v: float,
@@ -92,11 +92,11 @@ def test_velocity_wrt_frame_matches_leda_v3k(
         _q(glat, "deg"),
         _HL_CMB,
     )
-    assert _kms(got) == pytest.approx(v3k, abs=1.0), name
+    assert _kms(got) == pytest.approx(v3k, abs=1.0)
 
 
 @pytest.mark.parametrize(
-    ("name", "glon", "glat", "v", "v3k"),
+    ("_name", "glon", "glat", "v", "v3k"),
     [
         ("NGC 891", 140.38427, -17.41523, 528.0, 315.0),
         ("NGC 5457", 102.03729, 59.77122, 237.0, 358.0),
@@ -104,7 +104,7 @@ def test_velocity_wrt_frame_matches_leda_v3k(
     ],
 )
 def test_pipeline_cmb_frame_matches_leda_v3k(
-    name: str,
+    _name: str,
     glon: float,
     glat: float,
     v: float,
@@ -116,29 +116,29 @@ def test_pipeline_cmb_frame_matches_leda_v3k(
         _q(glat, "deg"),
         phys.VELOCITY_FRAMES["cmb"],
     )
-    assert _kms(got) == pytest.approx(v3k, abs=1.0), name
+    assert _kms(got) == pytest.approx(v3k, abs=1.0)
 
 
 # NED heliocentric cz with published z = cz/c (rounded). Sources:
 # NGC 891 / SIMBAD 2009MNRAS.398..722T; NGC 4559 / NED; NGC 253 / NED.
 @pytest.mark.parametrize(
-    ("name", "cz", "z"),
+    ("_name", "cz", "z"),
     [
         ("NGC 891", 528.0, 0.001761),
         ("NGC 4559", 814.0, 0.002715),
         ("NGC 253", 242.0, 0.000807),
     ],
 )
-def test_heliocentric_cz_to_z_matches_published(name: str, cz: float, z: float) -> None:
+def test_heliocentric_cz_to_z_matches_published(_name: str, cz: float, z: float) -> None:
     got = phys.heliocentric_cz_to_z(_q(cz, "km/s"))
     assert got.unit.is_equivalent(u.dimensionless_unscaled)
-    assert _z(got) == pytest.approx(z, abs=5e-7), name
+    assert _z(got) == pytest.approx(z, abs=5e-7)
 
 
-@pytest.mark.parametrize(("name", "cz"), [("NGC 891", 528.0), ("NGC 4559", 814.0)])
-def test_heliocentric_z_to_cz_roundtrip(name: str, cz: float) -> None:
+@pytest.mark.parametrize(("_name", "cz"), [("NGC 891", 528.0), ("NGC 4559", 814.0)])
+def test_heliocentric_z_to_cz_roundtrip(_name: str, cz: float) -> None:
     got = phys.heliocentric_z_to_cz(phys.heliocentric_cz_to_z(_q(cz, "km/s")))
-    assert _kms(got) == pytest.approx(cz, rel=1e-9), name
+    assert _kms(got) == pytest.approx(cz, rel=1e-9)
 
 
 @pytest.mark.parametrize(

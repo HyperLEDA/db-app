@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app import tasks
 from app.catalogs import layer1
-from app.lib import formula, structlog_config, tracing
+from app.lib import structlog_config, structured_upload_formula, tracing
 from app.specs import adminapi as spec
 from app.tasks import interface, structured_upload
 from app.tasks.crossmatch.task import CrossmatchTask
@@ -405,7 +405,7 @@ def _structured_upload_flow(catalog: layer1.Catalog) -> Flow:
     return flow(
         log_prints=False,
         name=object_cls.title(),
-        description=f"{object_cls.description().strip()}\n\n{formula.expression_syntax_help()}",
+        description=f"{object_cls.description().strip()}\n\n{structured_upload_formula.expression_syntax_help()}",
         validate_parameters=False,
     )(run_upload)
 

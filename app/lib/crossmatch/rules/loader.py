@@ -9,11 +9,12 @@ from psycopg import sql
 
 from app.lib.crossmatch.rules import base, builtins
 from app.lib.physics import velocity as phys
-from app.lib.storage import postgres
+from app.lib.storage import postgres, rawdata
 
-PairTuple = tuple[str, int | None, *tuple[object, ...]]
+PairTuple = tuple[int, int | None, *tuple[object, ...]]
 
 _KMS = u.Unit("km/s")
+_DEFAULT_E_CZ = 100.0
 
 
 def _cz_array_to_z(cz: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -42,16 +43,18 @@ def union_deps(rules: Sequence[base.SubmitRule]) -> frozenset[base.RuleDep]:
 
 
 def pair_copy_types(deps: frozenset[base.RuleDep]) -> list[str]:
-    col_types = ["text", "int4"]
+    col_types = ["int8", "int4"]
     if base.RuleDep.COORDINATES in deps:
-        col_types.extend(["float8", "float8", "float8", "float8"])
+        col_types.extend(["float8", "float8", "float8", "float8", "float8", "float8", "float8", "float8"])
     if base.RuleDep.NAME in deps:
         col_types.append("bool")
     if base.RuleDep.CLAIMED_PGC in deps:
         col_types.extend(["int8", "bool"])
     if base.RuleDep.REDSHIFT in deps:
-        col_types.extend(["float8", "float8"])
+        col_types.extend(["float8", "float8", "float8", "float8"])
     if base.RuleDep.NATURE in deps:
+        col_types.extend(["text", "text"])
+    if base.RuleDep.DESIGNATIONS in deps:
         col_types.extend(["text", "text"])
     return col_types
 
@@ -71,21 +74,25 @@ def _selects_and_joins(
     pgc_column = claimed_pgc_column(rules) if base.RuleDep.CLAIMED_PGC in deps else None
 
     selects: list[sql.Composable] = [
-        sql.SQL("c.record_id::text AS record_id"),
+        sql.SQL("c.record_id::bigint AS record_id"),
         sql.SQL("c.pgc::integer AS candidate_pgc"),
     ]
     joins: list[sql.Composable] = []
 
-    if base.RuleDep.COORDINATES in deps or base.RuleDep.NAME in deps or base.RuleDep.NATURE in deps:
+    if deps & {base.RuleDep.COORDINATES, base.RuleDep.NAME, base.RuleDep.NATURE, base.RuleDep.DESIGNATIONS}:
         joins.append(sql.SQL("LEFT JOIN layer2.objects l2 ON l2.pgc = c.pgc"))
 
     if base.RuleDep.COORDINATES in deps:
         selects.extend(
             [
                 _agg(sql.SQL("icrs.ra::double precision"), "record_ra", grouped=grouped),
+                _agg(sql.SQL("icrs.e_ra::double precision"), "record_e_ra", grouped=grouped),
                 _agg(sql.SQL("icrs.dec::double precision"), "record_dec", grouped=grouped),
+                _agg(sql.SQL("icrs.e_dec::double precision"), "record_e_dec", grouped=grouped),
                 _agg(sql.SQL("l2.ra::double precision"), "candidate_ra", grouped=grouped),
+                _agg(sql.SQL("l2.e_ra::double precision"), "candidate_e_ra", grouped=grouped),
                 _agg(sql.SQL("l2.dec::double precision"), "candidate_dec", grouped=grouped),
+                _agg(sql.SQL("l2.e_dec::double precision"), "candidate_e_dec", grouped=grouped),
             ]
         )
         joins.append(sql.SQL("LEFT JOIN icrs.data icrs ON icrs.record_id = c.record_id"))
@@ -120,7 +127,15 @@ def _selects_and_joins(
         selects.extend(
             [
                 _agg(sql.SQL("z.cz::double precision"), "record_cz", grouped=grouped),
+                _agg(
+                    sql.SQL(
+                        "(CASE WHEN z.cz IS NULL THEN NULL ELSE COALESCE(z.e_cz, {default}) END)::double precision"
+                    ).format(default=sql.Literal(_DEFAULT_E_CZ)),
+                    "record_e_cz",
+                    grouped=grouped,
+                ),
                 _agg(sql.SQL("l2_cz.cz::double precision"), "candidate_cz", grouped=grouped),
+                _agg(sql.SQL("l2_cz.e_cz::double precision"), "candidate_e_cz", grouped=grouped),
             ]
         )
         joins.extend(
@@ -139,6 +154,26 @@ def _selects_and_joins(
         )
         joins.append(sql.SQL("LEFT JOIN nature.data n ON n.record_id = c.record_id"))
 
+    if base.RuleDep.DESIGNATIONS in deps:
+        selects.extend(
+            [
+                _agg(sql.SQL("record_design.design::text"), "record_name", grouped=grouped),
+                _agg(sql.SQL("l2.name::text"), "candidate_name", grouped=grouped),
+            ]
+        )
+        joins.append(
+            sql.SQL(
+                """
+                LEFT JOIN LATERAL (
+                    SELECT design FROM designation.data
+                    WHERE record_id = c.record_id
+                    ORDER BY design
+                    LIMIT 1
+                ) record_design ON c.pgc IS NOT NULL
+                """
+            )
+        )
+
     return selects, joins, grouped
 
 
@@ -146,13 +181,13 @@ def _raw_join(table_name: str, *, inner: bool) -> sql.Composed:
     join_kw = sql.SQL("JOIN") if inner else sql.SQL("LEFT JOIN")
     return sql.SQL("{kw} {raw} raw ON raw.{id_col} = r.id").format(
         kw=join_kw,
-        raw=sql.Identifier("rawdata", table_name),
-        id_col=sql.Identifier("hyperleda_internal_id"),
+        raw=sql.Identifier(rawdata.RAWDATA_SCHEMA, table_name),
+        id_col=sql.Identifier(rawdata.INTERNAL_ID_COLUMN_NAME),
     )
 
 
-# crossmatch_candidates and crossmatch_choices only carry partial indexes on (pgc IS NOT NULL) and (pgc IS NULL),
-# so small-table / ID lookups split across both branches to hit those partial indexes instead of seq scanning.
+# Partial unique indexes on (record_id, pgc) WHERE pgc IS NOT NULL and (record_id) WHERE pgc IS NULL
+# make the lateral UNION ALL and the two NOT EXISTS probes index lookups on sequential bigint record_ids.
 _LATERAL_CANDIDATES = sql.SQL(
     """
     CROSS JOIN LATERAL (
@@ -170,37 +205,19 @@ def table_pairs_query(
     table_name: str,
     row_filter: sql.Composable | None,
     rules: Sequence[base.SubmitRule],
-    *,
-    bulk: bool,
 ) -> sql.Composed:
     deps = union_deps(rules)
     selects, rule_joins, grouped = _selects_and_joins(rules)
 
-    from_parts: list[sql.Composable] = [sql.SQL("FROM layer0.records r")]
+    from_parts: list[sql.Composable] = [sql.SQL("FROM layer0.records r"), _LATERAL_CANDIDATES]
     predicates: list[sql.Composable] = [
         sql.SQL("r.table_id = %s"),
         sql.SQL("r.pgc IS NULL"),
+        sql.SQL(
+            "NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NOT NULL)"
+        ),
+        sql.SQL("NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NULL)"),
     ]
-
-    if bulk:
-        from_parts.append(sql.SQL("JOIN layer0.crossmatch_candidates c ON c.record_id = r.id"))
-        predicates.append(sql.SQL("NOT EXISTS (SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id)"))
-    else:
-        from_parts.append(_LATERAL_CANDIDATES)
-        predicates.extend(
-            [
-                sql.SQL(
-                    "NOT EXISTS ("
-                    "SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NOT NULL"
-                    ")"
-                ),
-                sql.SQL(
-                    "NOT EXISTS ("
-                    "SELECT 1 FROM layer0.crossmatch_choices ch WHERE ch.record_id = r.id AND ch.pgc IS NULL"
-                    ")"
-                ),
-            ]
-        )
 
     if row_filter is not None:
         from_parts.append(_raw_join(table_name, inner=True))
@@ -231,7 +248,7 @@ def records_pairs_query(table_name: str, rules: Sequence[base.SubmitRule]) -> sq
     deps = union_deps(rules)
     selects, rule_joins, grouped = _selects_and_joins(rules)
     from_parts: list[sql.Composable] = [
-        sql.SQL("FROM unnest(%s::text[]) AS r(id)"),
+        sql.SQL("FROM unnest(%s::bigint[]) AS r(id)"),
         _LATERAL_CANDIDATES,
     ]
     if base.RuleDep.CLAIMED_PGC in deps:
@@ -255,11 +272,11 @@ def records_pairs_query(table_name: str, rules: Sequence[base.SubmitRule]) -> sq
 def load_records_pairs(
     storage: postgres.PgStorage,
     table_name: str,
-    record_ids: Sequence[str],
+    record_ids: Sequence[int],
     rules: Sequence[base.SubmitRule],
-) -> tuple[dict[str, list[int]], base.PairBatch]:
+) -> tuple[dict[int, list[int]], base.PairBatch]:
     if not record_ids:
-        return {}, base.PairBatch(np.array([], dtype=np.str_), np.array([], dtype=np.int64))
+        return {}, base.PairBatch(np.array([], dtype=np.int64), np.array([], dtype=np.int64))
 
     deps = union_deps(rules)
     query = records_pairs_query(table_name, rules)
@@ -270,11 +287,11 @@ def load_records_pairs(
         with storage.get_pool().connection() as pooled_conn:
             raw_rows = _fetch_tuple_rows(pooled_conn, query, list(record_ids))
 
-    candidates_by_record: dict[str, list[int]] = {}
-    by_record: defaultdict[str, list[int]] = defaultdict(list)
+    candidates_by_record: dict[int, list[int]] = {}
+    by_record: defaultdict[int, list[int]] = defaultdict(list)
     pair_rows: list[PairTuple] = []
     for row in raw_rows:
-        record_id = row[0]
+        record_id = int(row[0])
         cand_pgc = row[1]
         candidates_by_record.setdefault(record_id, by_record[record_id])
         if cand_pgc is not None:
@@ -284,7 +301,7 @@ def load_records_pairs(
     return candidates_by_record, tuples_to_pair_batch(pair_rows, deps)
 
 
-def _fetch_tuple_rows(conn: postgres.psycopg.Connection, query: sql.Composed, record_ids: list[str]) -> list[PairTuple]:
+def _fetch_tuple_rows(conn: postgres.psycopg.Connection, query: sql.Composed, record_ids: list[int]) -> list[PairTuple]:
     with conn.transaction():
         conn.execute("SET LOCAL jit = off")
         with conn.cursor(row_factory=pg_rows.tuple_row) as cur:
@@ -299,41 +316,51 @@ def tuples_to_pair_batch(pair_rows: Sequence[PairTuple], deps: frozenset[base.Ru
         empty_i64 = np.array([], dtype=np.int64)
         empty_str = np.array([], dtype=np.str_)
         return base.PairBatch(
-            empty_str,
             empty_i64,
-            distance_arcsec=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            empty_i64,
+            record_ra=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            record_e_ra=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            record_dec=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            record_e_dec=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            candidate_ra=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            candidate_e_ra=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            candidate_dec=empty_f64 if base.RuleDep.COORDINATES in deps else None,
+            candidate_e_dec=empty_f64 if base.RuleDep.COORDINATES in deps else None,
             same_name=empty_bool if base.RuleDep.NAME in deps else None,
             claimed_pgc=empty_i64 if base.RuleDep.CLAIMED_PGC in deps else None,
             claimed_pgc_exists=empty_bool if base.RuleDep.CLAIMED_PGC in deps else None,
             record_redshift=empty_f64 if base.RuleDep.REDSHIFT in deps else None,
+            record_redshift_error=empty_f64 if base.RuleDep.REDSHIFT in deps else None,
             candidate_redshift=empty_f64 if base.RuleDep.REDSHIFT in deps else None,
+            candidate_redshift_error=empty_f64 if base.RuleDep.REDSHIFT in deps else None,
             record_type=empty_str if base.RuleDep.NATURE in deps else None,
             candidate_type=empty_str if base.RuleDep.NATURE in deps else None,
+            record_name=empty_str if base.RuleDep.DESIGNATIONS in deps else None,
+            candidate_name=empty_str if base.RuleDep.DESIGNATIONS in deps else None,
         )
 
-    record_ids = np.array([row[0] for row in pair_rows], dtype=np.str_)
+    record_ids = np.array([int(row[0]) for row in pair_rows], dtype=np.int64)
     candidate_pgcs = np.array([int(row[1]) for row in pair_rows if row[1] is not None], dtype=np.int64)
     col = 2
 
-    distance_arcsec: npt.NDArray[np.float64] | None = None
+    record_ra: npt.NDArray[np.float64] | None = None
+    record_e_ra: npt.NDArray[np.float64] | None = None
+    record_dec: npt.NDArray[np.float64] | None = None
+    record_e_dec: npt.NDArray[np.float64] | None = None
+    candidate_ra: npt.NDArray[np.float64] | None = None
+    candidate_e_ra: npt.NDArray[np.float64] | None = None
+    candidate_dec: npt.NDArray[np.float64] | None = None
+    candidate_e_dec: npt.NDArray[np.float64] | None = None
     if base.RuleDep.COORDINATES in deps:
-        rec_ra = np.array([np.nan if row[col] is None else float(row[col]) for row in pair_rows], dtype=np.float64)
-        rec_dec = np.array(
-            [np.nan if row[col + 1] is None else float(row[col + 1]) for row in pair_rows],
-            dtype=np.float64,
-        )
-        cand_ra = np.array(
-            [np.nan if row[col + 2] is None else float(row[col + 2]) for row in pair_rows],
-            dtype=np.float64,
-        )
-        cand_dec = np.array(
-            [np.nan if row[col + 3] is None else float(row[col + 3]) for row in pair_rows],
-            dtype=np.float64,
-        )
-        d_dec = rec_dec - cand_dec
-        d_ra = (rec_ra - cand_ra) * np.cos(np.radians((rec_dec + cand_dec) * 0.5))
-        distance_arcsec = np.hypot(d_dec, d_ra) * 3600.0
-        col += 4
+        record_ra = _float_column(pair_rows, col)
+        record_e_ra = _float_column(pair_rows, col + 1)
+        record_dec = _float_column(pair_rows, col + 2)
+        record_e_dec = _float_column(pair_rows, col + 3)
+        candidate_ra = _float_column(pair_rows, col + 4)
+        candidate_e_ra = _float_column(pair_rows, col + 5)
+        candidate_dec = _float_column(pair_rows, col + 6)
+        candidate_e_dec = _float_column(pair_rows, col + 7)
+        col += 8
 
     same_name: npt.NDArray[np.bool_] | None = None
     if base.RuleDep.NAME in deps:
@@ -348,36 +375,57 @@ def tuples_to_pair_batch(pair_rows: Sequence[PairTuple], deps: frozenset[base.Ru
         col += 2
 
     record_redshift: npt.NDArray[np.float64] | None = None
+    record_redshift_error: npt.NDArray[np.float64] | None = None
     candidate_redshift: npt.NDArray[np.float64] | None = None
+    candidate_redshift_error: npt.NDArray[np.float64] | None = None
     if base.RuleDep.REDSHIFT in deps:
-        rec_cz = np.array([np.nan if row[col] is None else float(row[col]) for row in pair_rows], dtype=np.float64)
-        cand_cz = np.array(
-            [np.nan if row[col + 1] is None else float(row[col + 1]) for row in pair_rows],
-            dtype=np.float64,
-        )
-        record_redshift = _cz_array_to_z(rec_cz)
-        candidate_redshift = _cz_array_to_z(cand_cz)
-        col += 2
+        record_redshift = _cz_array_to_z(_float_column(pair_rows, col))
+        record_redshift_error = _cz_array_to_z(_float_column(pair_rows, col + 1))
+        candidate_redshift = _cz_array_to_z(_float_column(pair_rows, col + 2))
+        candidate_redshift_error = _cz_array_to_z(_float_column(pair_rows, col + 3))
+        col += 4
 
     record_type: npt.NDArray[np.str_] | None = None
     candidate_type: npt.NDArray[np.str_] | None = None
     if base.RuleDep.NATURE in deps:
-        record_type = np.array(["" if row[col] is None else str(row[col]) for row in pair_rows], dtype=np.str_)
-        candidate_type = np.array(
-            ["" if row[col + 1] is None else str(row[col + 1]) for row in pair_rows],
-            dtype=np.str_,
-        )
+        record_type = _text_column(pair_rows, col)
+        candidate_type = _text_column(pair_rows, col + 1)
         col += 2
+
+    record_name: npt.NDArray[np.str_] | None = None
+    candidate_name: npt.NDArray[np.str_] | None = None
+    if base.RuleDep.DESIGNATIONS in deps:
+        record_name = _text_column(pair_rows, col)
+        candidate_name = _text_column(pair_rows, col + 1)
 
     return base.PairBatch(
         record_ids,
         candidate_pgcs,
-        distance_arcsec=distance_arcsec,
+        record_ra=record_ra,
+        record_e_ra=record_e_ra,
+        record_dec=record_dec,
+        record_e_dec=record_e_dec,
+        candidate_ra=candidate_ra,
+        candidate_e_ra=candidate_e_ra,
+        candidate_dec=candidate_dec,
+        candidate_e_dec=candidate_e_dec,
         same_name=same_name,
         claimed_pgc=claimed_pgc,
         claimed_pgc_exists=claimed_pgc_exists,
         record_redshift=record_redshift,
+        record_redshift_error=record_redshift_error,
         candidate_redshift=candidate_redshift,
+        candidate_redshift_error=candidate_redshift_error,
         record_type=record_type,
         candidate_type=candidate_type,
+        record_name=record_name,
+        candidate_name=candidate_name,
     )
+
+
+def _float_column(pair_rows: Sequence[PairTuple], index: int) -> npt.NDArray[np.float64]:
+    return np.array([np.nan if row[index] is None else float(row[index]) for row in pair_rows], dtype=np.float64)
+
+
+def _text_column(pair_rows: Sequence[PairTuple], index: int) -> npt.NDArray[np.str_]:
+    return np.array(["" if row[index] is None else str(row[index]) for row in pair_rows], dtype=np.str_)

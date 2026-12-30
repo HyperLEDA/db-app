@@ -188,124 +188,139 @@ def _geometry_table(
     )
 
 
-def _geometry_row(agg: table.QTable, pgc: int) -> int:
-    return {int(value): i for i, value in enumerate(agg["pgc"])}[pgc]
-
-
-def test_aggregate_geometry_means_and_prefers_b() -> None:
-    agg = layer2_import_geometry.aggregate_geometry(
-        _geometry_table(
-            [1, 1, 2, 2, 2],
-            [10.0, 30.0, 10.0, 20.0, 40.0],
-            [5.0, 15.0, 8.0, 10.0, 20.0],
-            [10.0, 30.0, 80.0, 100.0, 90.0],
-            ["r_DECam", "g_DECam", "B", "r_DECam", "g_DECam"],
-            [6400.0, 4800.0, 4400.0, 6400.0, 4800.0],
-            ["regular", "regular", "regular", "regular", "regular"],
-            ["re", "re", "d25", "d25", "d25"],
-        )
-    )
-    re = _geometry_row(agg, 1)
-    assert float(agg["a_re"][re]) == pytest.approx(20.0)
-    assert float(agg["b_re"][re]) == pytest.approx(10.0)
-    assert float(agg["pa_re"][re]) == pytest.approx(20.0)
-    assert agg["a25"][re] is None
-
-    d25 = _geometry_row(agg, 2)
-    assert float(agg["a25"][d25]) == pytest.approx(10.0)
-    assert float(agg["b25"][d25]) == pytest.approx(8.0)
-    assert float(agg["pa25"][d25]) == pytest.approx(80.0)
-    assert agg["a_re"][d25] is None
-
-
-def test_aggregate_geometry_falls_back_when_b_missing() -> None:
-    agg = layer2_import_geometry.aggregate_geometry(
-        _geometry_table(
-            [1, 1],
-            [20.0, 30.0],
-            [10.0, 12.0],
-            [20.0, 40.0],
-            ["r_DECam", "g_DECam"],
-            [6400.0, 4800.0],
-            ["regular", "regular"],
-            ["d25", "d25"],
-        )
-    )
-    assert float(agg["a25"][0]) == pytest.approx(25.0)
-    assert float(agg["b25"][0]) == pytest.approx(11.0)
-    assert float(agg["pa25"][0]) == pytest.approx(30.0)
-
-
-def test_aggregate_geometry_compilation_is_independent_per_set() -> None:
-    agg = layer2_import_geometry.aggregate_geometry(
-        _geometry_table(
-            [1, 1, 1],
-            [10.0, 100.0, 6.0],
-            [5.0, 50.0, 3.0],
-            [20.0, 40.0, 10.0],
-            ["B", "B", "r_DECam"],
-            [4400.0, 4400.0, 6400.0],
-            ["regular", "compilation", "compilation"],
-            ["d25", "d25", "re"],
-        )
-    )
-    assert float(agg["a25"][0]) == pytest.approx(10.0)
-    assert float(agg["a_re"][0]) == pytest.approx(6.0)
-
-
-def test_aggregate_geometry_pa_wraps_at_180() -> None:
-    agg = layer2_import_geometry.aggregate_geometry(
-        _geometry_table(
-            [1, 1],
-            [10.0, 12.0],
-            [5.0, 6.0],
-            [10.0, 170.0],
-            ["B", "B"],
-            [4400.0, 4400.0],
-            ["regular", "regular"],
-            ["d25", "d25"],
-        )
-    )
-    assert float(agg["pa25"][0]) == pytest.approx(0.0, abs=1e-6)
-
-
-def test_aggregate_geometry_drops_non_optical() -> None:
-    agg = layer2_import_geometry.aggregate_geometry(
-        _geometry_table(
-            [1, 1],
-            [10.0, 80.0],
-            [5.0, 40.0],
-            [20.0, 30.0],
-            ["B", "W1"],
-            [4400.0, 33526.0],
-            ["regular", "regular"],
-            ["d25", "d25"],
-        )
-    )
+@pytest.mark.parametrize(
+    ("_name", "rows", "expected"),
+    [
+        (
+            "half-light mean",
+            _geometry_table(
+                [1, 1],
+                [10.0, 30.0],
+                [5.0, 15.0],
+                [10.0, 30.0],
+                ["r_DECam", "g_DECam"],
+                [6400.0, 4800.0],
+                ["regular", "regular"],
+                ["re", "re"],
+            ),
+            {"a25": None, "b25": None, "pa25": None, "a_re": 20.0, "b_re": 10.0, "pa_re": 20.0},
+        ),
+        (
+            "d25 prefers B",
+            _geometry_table(
+                [1, 1, 1],
+                [10.0, 20.0, 40.0],
+                [8.0, 10.0, 20.0],
+                [80.0, 100.0, 90.0],
+                ["B", "r_DECam", "g_DECam"],
+                [4400.0, 6400.0, 4800.0],
+                ["regular", "regular", "regular"],
+                ["d25", "d25", "d25"],
+            ),
+            {"a25": 10.0, "b25": 8.0, "pa25": 80.0, "a_re": None, "b_re": None, "pa_re": None},
+        ),
+        (
+            "d25 averages all bands when B is missing",
+            _geometry_table(
+                [1, 1],
+                [20.0, 30.0],
+                [10.0, 12.0],
+                [20.0, 40.0],
+                ["r_DECam", "g_DECam"],
+                [6400.0, 4800.0],
+                ["regular", "regular"],
+                ["d25", "d25"],
+            ),
+            {"a25": 25.0, "b25": 11.0, "pa25": 30.0, "a_re": None, "b_re": None, "pa_re": None},
+        ),
+        (
+            "compilation dropped per ellipse set",
+            _geometry_table(
+                [1, 1, 1],
+                [10.0, 100.0, 6.0],
+                [5.0, 50.0, 3.0],
+                [20.0, 40.0, 10.0],
+                ["B", "B", "r_DECam"],
+                [4400.0, 4400.0, 6400.0],
+                ["regular", "compilation", "compilation"],
+                ["d25", "d25", "re"],
+            ),
+            {"a25": 10.0, "b25": 5.0, "pa25": 20.0, "a_re": 6.0, "b_re": 3.0, "pa_re": 10.0},
+        ),
+        (
+            "PA wraps at 180",
+            _geometry_table(
+                [1, 1],
+                [10.0, 12.0],
+                [5.0, 6.0],
+                [10.0, 170.0],
+                ["B", "B"],
+                [4400.0, 4400.0],
+                ["regular", "regular"],
+                ["d25", "d25"],
+            ),
+            {"a25": 11.0, "b25": 5.5, "pa25": 0.0, "a_re": None, "b_re": None, "pa_re": None},
+        ),
+        (
+            "non-optical bands dropped",
+            _geometry_table(
+                [1, 1],
+                [10.0, 80.0],
+                [5.0, 40.0],
+                [20.0, 30.0],
+                ["B", "W1"],
+                [4400.0, 33526.0],
+                ["regular", "regular"],
+                ["d25", "d25"],
+            ),
+            {"a25": 10.0, "b25": 5.0, "pa25": 20.0, "a_re": None, "b_re": None, "pa_re": None},
+        ),
+        (
+            "inverse-variance weights",
+            _geometry_table(
+                [1, 1],
+                [10.0, 30.0],
+                [5.0, 15.0],
+                [20.0, 40.0],
+                ["B", "B"],
+                [4400.0, 4400.0],
+                ["regular", "regular"],
+                ["d25", "d25"],
+                e_a=[1.0, 3.0],
+                e_b=[1.0, 3.0],
+                e_pa=[1.0, 3.0],
+            ),
+            {"a25": 12.0, "b25": 6.0, "pa25": 21.882848934324247, "a_re": None, "b_re": None, "pa_re": None},
+        ),
+        (
+            "inverted axes swapped",
+            _geometry_table(
+                [1, 1],
+                [10.0, 4.0],
+                [9.0, 3.5],
+                [10.0, 10.0],
+                ["B", "B"],
+                [4400.0, 4400.0],
+                ["regular", "regular"],
+                ["re", "re"],
+                e_a=[10.0, 1.0],
+                e_b=[10.0, 10.0],
+                e_pa=[10.0, 10.0],
+            ),
+            {"a25": None, "b25": None, "pa25": None, "a_re": 6.25, "b_re": 4.1 / 1.01, "pa_re": 100.0},
+        ),
+    ],
+)
+def test_aggregate_geometry(_name: str, rows: table.QTable, expected: dict[str, float | None]) -> None:
+    agg = layer2_import_geometry.aggregate_geometry(rows)
     assert len(agg) == 1
-    assert float(agg["a25"][0]) == pytest.approx(10.0)
-
-
-def test_aggregate_geometry_uses_inverse_variance_weights() -> None:
-    agg = layer2_import_geometry.aggregate_geometry(
-        _geometry_table(
-            [1, 1],
-            [10.0, 30.0],
-            [5.0, 15.0],
-            [20.0, 40.0],
-            ["B", "B"],
-            [4400.0, 4400.0],
-            ["regular", "regular"],
-            ["d25", "d25"],
-            e_a=[1.0, 3.0],
-            e_b=[1.0, 3.0],
-            e_pa=[1.0, 3.0],
-        )
-    )
-    assert float(agg["a25"][0]) == pytest.approx(12.0)
-    assert float(agg["b25"][0]) == pytest.approx(6.0)
-    assert float(agg["pa25"][0]) == pytest.approx(22.0, abs=0.2)
-    assert float(agg["pa25"][0]) < 30.0
+    for column, value in expected.items():
+        if value is None:
+            assert agg[column][0] is None
+        elif column.startswith("pa"):
+            assert float(agg[column][0]) == pytest.approx(value, abs=1e-6)
+        else:
+            assert float(agg[column][0]) == pytest.approx(value)
 
 
 def test_morphology_null_uncertainties() -> None:

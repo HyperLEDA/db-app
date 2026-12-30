@@ -1,9 +1,9 @@
-import contextvars
-from concurrent import futures
+from collections.abc import Sequence
 from typing import Any
 
 from psycopg import sql
 
+from app.adminapi import model
 from app.catalogs.layer0 import rawdata_table, require_table_id, touch_pgcs
 from app.lib.crossmatch import choices as crossmatch_choices
 from app.lib.crossmatch import data as crossmatch_data
@@ -20,18 +20,22 @@ _TABLESAMPLE_OVERSAMPLING = 3
 _TABLESAMPLE_RETRY_FACTOR = 4
 _TABLESAMPLE_MIN_SCANNED = 200
 _TABLESAMPLE_RATE_START_PERCENT = 1.0
-_CROSSMATCH_INPUT_STREAMS = 4
-_CROSSMATCH_INPUT_MIN_CHUNK = 100
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    return float(value)
 
 
 class Layer0RecordRepository(postgres.TransactionalPGRepository):
-    def register_records(self, table_name: str, record_ids: list[str]) -> None:
+    def register_records(self, table_name: str, record_ids: Sequence[int]) -> None:
         if len(record_ids) == 0:
             raise RuntimeError("no records to upsert")
 
         table_id = require_table_id(self._storage, table_name)
         with self._storage.get_connection().cursor() as cur:
-            cur.execute("CREATE TEMP TABLE records_staging (id text, table_id int) ON COMMIT DROP")
+            cur.execute("CREATE TEMP TABLE records_staging (id bigint, table_id int) ON COMMIT DROP")
             type_rows = self._storage.query(
                 "SELECT a.attname, a.atttypid FROM pg_attribute a "
                 "WHERE a.attrelid = 'records_staging'::regclass AND a.attnum > 0 AND NOT a.attisdropped"
@@ -50,7 +54,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
                 """
             )
 
-    def set_crossmatch_results(self, rows: list[tuple[str, enums.RecordTriageStatus, list[int]]]) -> None:
+    def set_crossmatch_results(self, rows: list[tuple[int, enums.RecordTriageStatus, list[int]]]) -> None:
         if not rows:
             return
         with self.with_tx():
@@ -60,7 +64,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
                 crossmatch_selection.write_candidate_rows(self._storage, choice_rows)
                 crossmatch_choices.write_choice_rows(self._storage, choice_rows)
 
-    def assign_record_pgcs(self, record_ids: list[str]) -> None:
+    def assign_record_pgcs(self, record_ids: Sequence[int]) -> None:
         if not record_ids:
             return
         with self.with_tx():
@@ -109,7 +113,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
     ) -> list[dict[str, Any]]:
         return crossmatch_submit_manual.preview_rows(self._storage, decisions)
 
-    def upsert_pgc(self, pgcs: dict[str, int | None]) -> None:
+    def upsert_pgc(self, pgcs: dict[int, int | None]) -> None:
         pgcs_to_insert = {record_id: pgc for record_id, pgc in pgcs.items() if pgc is not None}
         new_records = [record_id for record_id, pgc in pgcs.items() if pgc is None]
         if new_records:
@@ -165,7 +169,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             """,
             params=[source_pgcs, target_pgcs],
         )
-        with rawdata_table(self._storage, record_ids=[row["id"] for row in rows]):
+        with rawdata_table(self._storage, record_ids=[int(row["id"]) for row in rows]):
             touch_pgcs(self._storage, touched_pgcs)
         return len(rows)
 
@@ -174,16 +178,15 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
         table_name: str,
         limit: int,
         row_filter: sql.Composable | None = None,
-    ) -> tuple[list[str], int, int]:
+    ) -> tuple[list[int], int, int]:
         table_id = require_table_id(self._storage, table_name)
         counts = self._storage.query_one(
             """
-            SELECT COUNT(*)::int AS total,
-                   COUNT(*) FILTER (WHERE pgc IS NULL)::int AS eligible
-            FROM layer0.records
-            WHERE table_id = %s
+            SELECT
+                (SELECT COUNT(*)::int FROM layer0.records WHERE table_id = %s) AS total,
+                (SELECT COUNT(*)::int FROM layer0.records WHERE table_id = %s AND pgc IS NULL) AS eligible
             """,
-            params=[table_id],
+            params=[table_id, table_id],
         )
         total, eligible = int(counts["total"]), int(counts["eligible"])
         if total == 0 or eligible == 0:
@@ -196,7 +199,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
                     params=[table_id, limit],
                     read_only=True,
                 )
-                return [str(row["id"]) for row in rows], eligible, total
+                return [int(row["id"]) for row in rows], eligible, total
 
             percent = min(100.0, 100.0 * _TABLESAMPLE_OVERSAMPLING * limit / eligible)
             query = """
@@ -208,7 +211,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             while True:
                 rows = self._storage.query(query, params=[percent, table_id, limit], read_only=True)
                 if len(rows) >= limit or percent >= 100.0:
-                    return [str(row["id"]) for row in rows], eligible, total
+                    return [int(row["id"]) for row in rows], eligible, total
                 percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
 
         unsubmitted = sql.SQL("({}) AND rec.pgc IS NULL").format(row_filter)
@@ -223,7 +226,7 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
                 params=[table_id, limit],
                 read_only=True,
             )
-            return [str(row["id"]) for row in rows], eligible, total
+            return [int(row["id"]) for row in rows], eligible, total
 
         # The eligible count is estimated from the sample: an exact filtered count scans the whole table.
         percent = min(100.0, 100.0 * _TABLESAMPLE_OVERSAMPLING * limit / total)
@@ -233,13 +236,13 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             scanned, passing = int(row["scanned"]), int(row["passing"])
             if passing >= limit or percent >= 100.0:
                 eligible = passing if percent >= 100.0 else round(total * passing / max(scanned, 1))
-                return [str(record_id) for record_id in row["ids"]], eligible, total
+                return [int(record_id) for record_id in row["ids"]], eligible, total
             percent = min(100.0, percent * _TABLESAMPLE_RETRY_FACTOR)
 
     def fetch_crossmatch_inputs(
         self,
         table_name: str,
-        record_ids: list[str],
+        record_ids: Sequence[int],
         pgc_column: str | None,
         radius_deg: float,
         *,
@@ -255,59 +258,33 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
             include_nature=include_nature,
             bulk=bulk,
         )
-        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
+        return self._fetch_crossmatch_inputs(query, list(record_ids), radius_deg)
 
-    def fetch_select_crossmatch_inputs(
+    def preview_select_crossmatch(
         self,
         table_name: str,
-        record_ids: list[str],
-        pgc_column: str | None,
-        radius_deg: float,
+        record_ids: Sequence[int],
+        channels: Sequence[crossmatch_selection.SearchChannel],
         *,
-        use_coordinates: bool,
-        use_names: bool,
-    ) -> list[dict[str, Any]]:
+        row_limit: int,
+    ) -> crossmatch_selection.PreviewSelectionResult:
         if not record_ids:
-            return []
-        bulk = len(record_ids) > crossmatch_query.BULK_THRESHOLD
-        query = crossmatch_query.select_crossmatch_input(
-            crossmatch_query.id_records(table_name, pgc_column),
-            use_coordinates=use_coordinates,
-            use_names=use_names,
-            bulk=bulk,
+            return crossmatch_selection.PreviewSelectionResult(sample_count=0, candidate_counts={}, rows=[])
+        table_id = require_table_id(self._storage, table_name)
+        return crossmatch_selection.preview_selection(
+            self._storage,
+            table_id,
+            table_name,
+            record_ids,
+            channels,
+            row_limit=row_limit,
         )
-        return self._fetch_crossmatch_input_rows(query, record_ids, radius_deg, bulk=bulk)
-
-    def _fetch_crossmatch_input_rows(
-        self, query: sql.Composable, record_ids: list[str], radius_deg: float, *, bulk: bool
-    ) -> list[dict[str, Any]]:
-        if bulk or len(record_ids) < _CROSSMATCH_INPUT_MIN_CHUNK * 2:
-            return self._fetch_crossmatch_inputs(query, record_ids, radius_deg, bulk=bulk)
-
-        # The index path is bound by random reads; on HDD a few concurrent streams overlap the seeks.
-        chunks = [record_ids[i::_CROSSMATCH_INPUT_STREAMS] for i in range(_CROSSMATCH_INPUT_STREAMS)]
-        with futures.ThreadPoolExecutor(max_workers=_CROSSMATCH_INPUT_STREAMS) as executor:
-            # Worker threads do not inherit contextvars, which carry the tracing span; give each its own copy.
-            pending = [
-                executor.submit(
-                    contextvars.copy_context().run,
-                    self._fetch_crossmatch_inputs,
-                    query,
-                    chunk,
-                    radius_deg,
-                    bulk=False,
-                )
-                for chunk in chunks
-            ]
-            return [row for future in pending for row in future.result()]
 
     def _fetch_crossmatch_inputs(
-        self, query: sql.Composable, record_ids: list[str], radius_deg: float, *, bulk: bool
+        self, query: sql.Composable, record_ids: list[int], radius_deg: float
     ) -> list[dict[str, Any]]:
         with self.with_tx():
             self._storage.exec("SET TRANSACTION READ ONLY")
-            if bulk:
-                self._storage.exec("SET LOCAL enable_nestloop = off")
             self._storage.exec("SET LOCAL jit = off")
             # RA above 180 deg is valid but makes PostGIS emit a NOTICE per row when casting to geography.
             self._storage.exec("SET LOCAL client_min_messages = warning")
@@ -317,3 +294,40 @@ class Layer0RecordRepository(postgres.TransactionalPGRepository):
 
     def layer2_pgcs(self, pgcs: list[int]) -> set[int]:
         return crossmatch_data.layer2_pgcs(self._storage, pgcs, read_only=True)
+
+    def get_layer2_objects(self, pgcs: Sequence[int]) -> dict[int, model.Layer2Object]:
+        if not pgcs:
+            return {}
+        rows = self._storage.query(
+            """
+            SELECT
+                o.pgc,
+                o.name,
+                o.objtype,
+                o.ra,
+                o.e_ra,
+                o.dec,
+                o.e_dec,
+                c.cz,
+                c.e_cz
+            FROM layer2.objects AS o
+            LEFT JOIN layer2.cz AS c ON c.pgc = o.pgc
+            WHERE o.pgc = ANY(%s)
+            """,
+            params=[list(pgcs)],
+            read_only=True,
+        )
+        return {
+            int(row["pgc"]): model.Layer2Object(
+                pgc=int(row["pgc"]),
+                name=None if row["name"] is None else str(row["name"]),
+                type_name=None if row["objtype"] is None else str(row["objtype"]),
+                ra=_optional_float(row["ra"]),
+                e_ra=_optional_float(row["e_ra"]),
+                dec=_optional_float(row["dec"]),
+                e_dec=_optional_float(row["e_dec"]),
+                cz=_optional_float(row["cz"]),
+                e_cz=_optional_float(row["e_cz"]),
+            )
+            for row in rows
+        }

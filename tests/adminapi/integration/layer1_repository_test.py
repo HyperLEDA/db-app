@@ -28,8 +28,8 @@ def _get_table(repo: repository.Repository, table_name: str) -> int:
 def _insert_nature_data(
     repo: repository.Repository,
     table_name: str,
-    record_ids: list[str],
-    pgcs: dict[str, int],
+    record_ids: list[int],
+    pgcs: dict[int, int],
     rows: list[list[str]],
 ) -> None:
     _get_table(repo, table_name)
@@ -65,12 +65,12 @@ def test_icrs(repo: repository.Repository, pg_storage: PostgresTestStorage) -> N
         )
     )
     with repo.with_tx():
-        repo.register_records("test_table", ["111", "112"])
+        repo.register_records("test_table", [111, 112])
     columns = layer1.ICRSCatalogObject.layer1_keys()
     repo.save_structured_data(
         layer1.ICRSCatalogObject.layer1_table(),
         columns,
-        ["111", "112"],
+        [111, 112],
         [[12.1, 0.1, 1, 0.3], [11.1, 0.2, 2, 0.4]],
     )
 
@@ -81,18 +81,18 @@ def test_icrs(repo: repository.Repository, pg_storage: PostgresTestStorage) -> N
 def test_designation_multiple_names_per_record(repo: repository.Repository, pg_storage: PostgresTestStorage) -> None:
     _get_table(repo, "desig_table")
     with repo.with_tx():
-        repo.register_records("desig_table", ["r1"])
+        repo.register_records("desig_table", [1])
     repo.save_structured_data(
         layer1.DesignationCatalogObject.layer1_table(),
         layer1.DesignationCatalogObject.layer1_keys(),
-        ["r1", "r1"],
+        [1, 1],
         [["NGC 224"], ["M 31"]],
         conflict_keys=layer1.DesignationCatalogObject.layer1_primary_keys(),
     )
 
     result = pg_storage.storage.query(
         "SELECT design FROM designation.data WHERE record_id = %s ORDER BY design",
-        params=["r1"],
+        params=[1],
     )
 
     assert result == [{"design": "M 31"}, {"design": "NGC 224"}]
@@ -101,16 +101,16 @@ def test_designation_multiple_names_per_record(repo: repository.Repository, pg_s
 def test_get_redshift_records_defaults_null_e_cz(repo: repository.Repository) -> None:
     _get_table(repo, "cz_table")
     with repo.with_tx():
-        repo.register_records("cz_table", ["r1", "r2"])
+        repo.register_records("cz_table", [1, 2])
     repo.save_structured_data(
         layer1.RedshiftCatalogObject.layer1_table(),
         layer1.RedshiftCatalogObject.layer1_keys(),
-        ["r1", "r2"],
+        [1, 2],
         [[1000.0, 10.0], [2000.0, None]],
         conflict_keys=layer1.RedshiftCatalogObject.layer1_primary_keys(),
     )
 
-    result = repo.get_redshift_records(["r1", "r2", "missing"])
+    result = repo.get_redshift_records([1, 2, 999])
 
     assert len(result) == 3
     assert result[0] is not None
@@ -126,13 +126,13 @@ def test_save_structured_data_logs_pgc_change(
     repo: repository.Repository,
     pg_storage: PostgresTestStorage,
 ) -> None:
-    _insert_nature_data(repo, "t_bump", ["rec1"], {"rec1": 5001}, [["G"]])
+    _insert_nature_data(repo, "t_bump", [1001], {1001: 5001}, [["G"]])
     pg_storage.storage.exec("DELETE FROM common.pgc_changes")
 
     repo.save_structured_data(
         layer1.NatureCatalogObject.layer1_table(),
         ["type_name"],
-        ["rec1"],
+        [1001],
         [["QSO"]],
     )
 

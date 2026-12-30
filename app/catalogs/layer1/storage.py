@@ -105,7 +105,7 @@ def save_structured_data(
     storage: postgres.PgStorage,
     table: str,
     columns: Sequence[str],
-    ids: Sequence[str],
+    ids: Sequence[int],
     data: Sequence[Sequence[Any]],
     conflict_keys: Sequence[str] | None = None,
     *,

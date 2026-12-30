@@ -54,9 +54,8 @@ def test_crossmatch_writes_results(pg_storage: PostgresTestStorage, monkeypatch:
     )
     assert tables[-1][0]["count"] + tables[-1][1]["count"] == 2
     assert stored == [
-        {"record_id": "far", "triage": "resolved", "metadata": {}},
         {
-            "record_id": "near",
+            "record_id": 1,
             "triage": "pending",
             "metadata": {
                 "candidates": [
@@ -73,6 +72,7 @@ def test_crossmatch_writes_results(pg_storage: PostgresTestStorage, monkeypatch:
                 ],
             },
         },
+        {"record_id": 2, "triage": "resolved", "metadata": {}},
     ]
     assert modified["modification_dt"].year != 2000
 
@@ -83,7 +83,7 @@ def test_crossmatch_unions_all_designations(pg_storage: PostgresTestStorage, mon
     layer_seed.seed_crossmatch_preview_table(storage, table_name)
     storage.exec(
         "INSERT INTO designation.data (record_id, design) VALUES (%s, %s), (%s, %s), (%s, %s)",
-        params=["far", "A_UNMATCHED", "far", "NGC 1", "far", "Z_UNMATCHED"],
+        params=[2, "A_UNMATCHED", 2, "NGC 1", 2, "Z_UNMATCHED"],
     )
     tables = _run_crossmatch(pg_storage, monkeypatch, table_name, radius_arcsec=15.0, batch_size=1)
     stored = {
@@ -93,8 +93,8 @@ def test_crossmatch_unions_all_designations(pg_storage: PostgresTestStorage, mon
         )
     }
     assert sum(row["count"] for row in tables[-1] if isinstance(row["count"], int)) == 2
-    assert stored["far"]["triage"] == "pending"
-    assert stored["far"]["metadata"] == {
+    assert stored[2]["triage"] == "pending"
+    assert stored[2]["metadata"] == {
         "candidates": [
             {
                 "pgc": 100,
@@ -108,6 +108,6 @@ def test_crossmatch_unions_all_designations(pg_storage: PostgresTestStorage, mon
             }
         ],
     }
-    assert stored["near"]["triage"] == "pending"
-    assert stored["near"]["metadata"]["candidates"][0]["pgc"] == 100
-    assert stored["near"]["metadata"]["candidates"][0]["parameters"]["coordinates"] is True
+    assert stored[1]["triage"] == "pending"
+    assert stored[1]["metadata"]["candidates"][0]["pgc"] == 100
+    assert stored[1]["metadata"]["candidates"][0]["parameters"]["coordinates"] is True
