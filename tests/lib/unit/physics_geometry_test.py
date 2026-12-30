@@ -22,18 +22,18 @@ def _pa(quantity: u.Quantity) -> float:
 # LEDA layer2.geometry pa25 for well-known galaxies (single measurement → mean = PA).
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891
 @pytest.mark.parametrize(
-    ("name", "pa25"),
+    ("_name", "pa25"),
     [
         ("NGC 891", 22.0),
         ("NGC 224", 35.0),
         ("NGC 253", 52.48),
     ],
 )
-def test_circular_mean_pa_identity_on_leda_pa25(name: str, pa25: float) -> None:
+def test_circular_mean_pa_identity_on_leda_pa25(_name: str, pa25: float) -> None:
     pa = _deg(pa25)
     mean = phys.circular_mean_pa(pa, e_pa=_equal_errors(pa))
     assert mean.unit.is_equivalent(_DEG)
-    assert _pa(mean) == pytest.approx(pa25), name
+    assert _pa(mean) == pytest.approx(pa25)
 
 
 def test_circular_mean_pa_wraps_across_180() -> None:

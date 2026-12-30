@@ -58,11 +58,13 @@ def _mean_axes(work: table.QTable, *, prefer_b: bool) -> tuple[float, float, flo
     e_a = cast(u.Quantity, filtered["e_a"])
     e_b = cast(u.Quantity, filtered["e_b"])
     e_pa = cast(u.Quantity, filtered["e_pa"])
-    return (
-        _inverse_variance_mean(a, e_a),
-        _inverse_variance_mean(b, e_b),
-        float(phys.circular_mean_pa(pa, e_pa).value),
-    )
+    mean_a = _inverse_variance_mean(a, e_a)
+    mean_b = _inverse_variance_mean(b, e_b)
+    mean_pa = float(phys.circular_mean_pa(pa, e_pa).value)
+    if mean_b > mean_a:
+        mean_a, mean_b = mean_b, mean_a
+        mean_pa = (mean_pa + 90.0) % 180.0
+    return (mean_a, mean_b, mean_pa)
 
 
 def aggregate_geometry(tbl: table.QTable) -> table.QTable:

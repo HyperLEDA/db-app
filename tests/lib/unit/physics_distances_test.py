@@ -19,7 +19,7 @@ def _mpc(quantity: u.Quantity) -> float:
 # M31 / NGC 4258 / M87: de Grijs & Bono 2020, ApJS 246, 3, Table 3.
 # M81: Freedman et al. 2001, ApJ 553, 47 (NED-1D entry μ=27.80 → 3.63 Mpc).
 @pytest.mark.parametrize(
-    ("name", "modulus", "distance_mpc"),
+    ("_name", "modulus", "distance_mpc"),
     [
         ("LMC", 18.477, 0.04959),
         ("M31", 24.45, 0.776),
@@ -28,12 +28,12 @@ def _mpc(quantity: u.Quantity) -> float:
         ("M87", 31.03, 16.07),
     ],
 )
-def test_modulus_to_distance_matches_published(name: str, modulus: float, distance_mpc: float) -> None:
+def test_modulus_to_distance_matches_published(_name: str, modulus: float, distance_mpc: float) -> None:
     distance, e_distance = phys.modulus_to_distance(_q(modulus, "mag"), _q(0.0, "mag"))
     assert distance.unit.is_equivalent(u.Unit("Mpc"))
     assert e_distance.unit.is_equivalent(u.Unit("Mpc"))
-    assert _mpc(distance) == pytest.approx(distance_mpc, rel=1e-3), name
-    assert _mpc(e_distance) == pytest.approx(0.0, abs=1e-12), name
+    assert _mpc(distance) == pytest.approx(distance_mpc, rel=1e-3)
+    assert _mpc(e_distance) == pytest.approx(0.0, abs=1e-12)
 
 
 def test_modulus_to_distance_error_uses_sinh() -> None:
