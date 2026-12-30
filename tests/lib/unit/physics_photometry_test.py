@@ -24,7 +24,7 @@ def _a_ebv(photsys: str, filt: str) -> float:
 # http://leda.univ-lyon1.fr/ledacat.cgi?o=ngc+891 (legacy host currently down;
 # values from cached excerpts). Axis ratio R = 10**logr25.
 @pytest.mark.parametrize(
-    ("name", "t", "logr25", "ai"),
+    ("_name", "t", "logr25", "ai"),
     [
         ("NGC 891", 3.1, 0.63, 0.85),
         ("NGC 5457", 5.9, 0.02, 0.03),
@@ -36,7 +36,7 @@ def _a_ebv(photsys: str, filt: str) -> float:
         ("NGC 4563", -5.0, 0.15, 0.00),
     ],
 )
-def test_bottinelli_ai_matches_leda(name: str, t: float, logr25: float, ai: float) -> None:
+def test_bottinelli_ai_matches_leda(_name: str, t: float, logr25: float, ai: float) -> None:
     ratio = 10.0**logr25
     got = phys.bottinelli_ai(
         np.asarray([t], dtype=float),
@@ -44,7 +44,7 @@ def test_bottinelli_ai_matches_leda(name: str, t: float, logr25: float, ai: floa
         _q(1.0, "arcsec"),
     )
     assert got.unit.is_equivalent(u.Unit("mag"))
-    assert _value(got) == pytest.approx(ai, abs=0.01), name
+    assert _value(got) == pytest.approx(ai, abs=0.01)
 
 
 def test_bottinelli_ai_invalid_inputs_are_nan() -> None:
@@ -128,7 +128,7 @@ def test_galactic_extinction_matches_ned_sf11(photsys: str, filt: str, a_ned: fl
 
 # SFD E(B-V) and A_λ from LEDA fieldapi reddening (high-precision check).
 @pytest.mark.parametrize(
-    ("name", "ebv", "photsys", "filt", "a_lambda"),
+    ("_name", "ebv", "photsys", "filt", "a_lambda"),
     [
         ("NGC 891 Landolt B", 0.06496237218379974, "Landolt", "B", 0.23555356153845786),
         ("NGC 891 SDSS g", 0.06496237218379974, "SDSS", "g", 0.21457071532309055),
@@ -137,7 +137,7 @@ def test_galactic_extinction_matches_ned_sf11(photsys: str, filt: str, a_ned: fl
     ],
 )
 def test_galactic_extinction_matches_sfd_f99(
-    name: str,
+    _name: str,
     ebv: float,
     photsys: str,
     filt: str,
@@ -147,14 +147,14 @@ def test_galactic_extinction_matches_sfd_f99(
         _q(ebv, "mag"),
         _q(_a_ebv(photsys, filt), u.dimensionless_unscaled),
     )
-    assert _value(got) == pytest.approx(a_lambda, rel=1e-9), name
+    assert _value(got) == pytest.approx(a_lambda, rel=1e-9)
 
 
 # LEDA Bottinelli A_i,B (object pages / homogenized catalog) scaled with
 # SF11 Table 6 A_λ/E(B-V) relative to Landolt B = 3.626.
 # Expected A_i,λ values are the published LEDA ai times the SF11 ratio.
 @pytest.mark.parametrize(
-    ("name", "ai_b", "photsys", "filt", "expected"),
+    ("_name", "ai_b", "photsys", "filt", "expected"),
     [
         ("NGC 891 Landolt B", 0.85, "Landolt", "B", 0.85),
         ("NGC 891 Landolt V", 0.85, "Landolt", "V", 0.6427744070601213),
@@ -164,7 +164,7 @@ def test_galactic_extinction_matches_sfd_f99(
     ],
 )
 def test_internal_extinction_in_band(
-    name: str,
+    _name: str,
     ai_b: float,
     photsys: str,
     filt: str,
@@ -174,19 +174,19 @@ def test_internal_extinction_in_band(
         _q(ai_b, "mag"),
         _q(_a_ebv(photsys, filt), u.dimensionless_unscaled),
     )
-    assert _value(got) == pytest.approx(expected, rel=1e-9), name
+    assert _value(got) == pytest.approx(expected, rel=1e-9)
 
 
 # Full correction using LEDA bt, ag, t, logr25 → btc (B band, A/E(B-V)=3.626).
 @pytest.mark.parametrize(
-    ("name", "bt", "ag", "t", "logr25", "btc"),
+    ("_name", "bt", "ag", "t", "logr25", "btc"),
     [
         ("NGC 5457", 8.36, 0.04, 5.9, 0.02, 8.29),
         ("NGC 891", 10.84, 0.28, 3.1, 0.63, 9.70),
     ],
 )
 def test_correct_photometry_matches_leda_btc(
-    name: str,
+    _name: str,
     bt: float,
     ag: float,
     t: float,
@@ -202,7 +202,7 @@ def test_correct_photometry_matches_leda_btc(
         _q(10.0**logr25, "arcsec"),
         _q(1.0, "arcsec"),
     )
-    assert _value(got) == pytest.approx(btc, abs=0.03), name
+    assert _value(got) == pytest.approx(btc, abs=0.03)
 
 
 def test_correct_photometry_invalid_inputs_are_nan() -> None:
